@@ -89,6 +89,10 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
 
     rotated_positions = rotation.apply(data.pos.numpy())  # Rotate atomic positions
     data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
+    # rotating forces for MD17
+    if hasattr(data, 'force'):
+       rotated_forces = rotation.apply(data.force.numpy())
+       data.force = torch.tensor(rotated_forces, dtype=torch.float32)
     return data
 
 def canonicalize_molecule(data):
