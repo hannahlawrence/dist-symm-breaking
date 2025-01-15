@@ -231,10 +231,10 @@ class TransformerForMD17Rotation(torch.nn.Module):
         self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
         self.max_nodes = max_nodes
 
-    def forward(self, data):
+    def forward(self, node_features):
         # Data contains 'pos' (positions of atoms)
-        x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
-        x = self.embedding(x)  # Embed the positions into a hidden space
+        #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
+        x = self.embedding(node_features)  # Embed the positions into a hidden space
         
         # Reshape for Transformer: (max_nodes, batch_size, hidden_dim)
         x = x.view(self.max_nodes, -1, x.size(-1)) 
