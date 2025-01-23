@@ -219,3 +219,46 @@ class TransformerForQM9(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
+
+class CustomMLP(nn.Module):
+    def __init__(self, input_features, output_features, hidden_features, num_layers, dropout=0.1):
+        """
+        Initializes a customizable MLP.
+        
+        Args:
+            input_features (int): Number of input features.
+            output_features (int): Number of output features.
+            hidden_features (int): Number of hidden features in each layer.
+            num_layers (int): Number of hidden layers.
+            dropout (float): Dropout rate (default: 0.1).
+        """
+        super().__init__()
+        
+        # Create a list to hold the layers
+        layers = []
+        
+        # Input layer
+        layers.append(nn.Linear(input_features, hidden_features))
+        layers.append(nn.LayerNorm(hidden_features))
+        layers.append(nn.ReLU())
+        layers.append(nn.Dropout(dropout))
+        
+        # Hidden layers
+        for _ in range(num_layers - 1):
+            layers.append(nn.Linear(hidden_features, hidden_features))
+            layers.append(nn.LayerNorm(hidden_features))
+            layers.append(nn.ReLU())
+            layers.append(nn.Dropout(dropout))
+        
+        # Output layer
+        layers.append(nn.Linear(hidden_features, output_features))
+        
+        # Combine layers into a sequential block
+        self.mlp = nn.Sequential(*layers)
+
+    def forward(self, x):
+        return self.mlp(x)
+
+# Example usage:
+# model = CustomMLP(input_features=128, output_features=10, hidden_features=256, num_layers=3, dropout=0.2)
+# print(model)
