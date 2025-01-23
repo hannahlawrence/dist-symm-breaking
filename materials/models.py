@@ -219,32 +219,3 @@ class TransformerForQM9(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
-
-
-class TransformerForMD17Rotation(torch.nn.Module):
-    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
-        super(TransformerForMD17Rotation, self).__init__()
-        self.embedding = torch.nn.Linear(num_node_features, hidden_dim)  # Embedding the node features (positions)
-        self.transformer_layers = torch.nn.ModuleList([
-            torch.nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=num_heads) for _ in range(num_layers)
-        ])
-        self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
-        self.max_nodes = max_nodes
-
-    def forward(self, node_features):
-        # Data contains 'pos' (positions of atoms)
-        #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
-        x = self.embedding(node_features)  # Embed the positions into a hidden space
-        
-        # Reshape for Transformer: (max_nodes, batch_size, hidden_dim)
-        x = x.view(self.max_nodes, -1, x.size(-1)) 
-        
-        # Pass through transformer layers
-        for layer in self.transformer_layers:
-            x = layer(x)
-        
-        x = x.mean(dim=0)  # Aggregate over nodes (atoms)
-
-        # Final output layer with sigmoid to produce probability (between 0 and 1)
-        output = self.fc_out(x)
-        return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1
