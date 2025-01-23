@@ -11,6 +11,10 @@ from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
 from torch_geometric.utils import to_dense_batch
+import py3Dmol
+from rdkit import Chem
+import torch_geometric
+import torch_geometric.datasets
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -21,6 +25,12 @@ def generate_random_quaternion():
     rotation = R.random()  # Generate a random SO(3) rotation
     quaternion = rotation.as_quat()  # Convert to quaternion (x, y, z, w)
     return quaternion
+
+def generate_many_random_quaternions(num):
+    fixed_quaternions = np.zeros((num, 4)) # generating more than needed, but it's clean
+    for i in range(num):
+        fixed_quaternions[i] = generate_random_quaternion()
+    return fixed_quaternions
 
 def random_rotation_matrix():
     """
@@ -87,12 +97,15 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     else:
       rotation = R.from_matrix(quaternion)
 
-    rotated_positions = rotation.apply(data.pos.numpy())  # Rotate atomic positions
-    data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
-    # rotating forces for MD17
-    if hasattr(data, 'force'):
-       rotated_forces = rotation.apply(data.force.numpy())
-       data.force = torch.tensor(rotated_forces, dtype=torch.float32)
+    #rotated_positions = rotation.apply(data.pos.cpu().numpy())  # Rotate atomic positions
+    
+    dev = data.pos.device
+    rotation_matrix_torch = torch.tensor(rotation.as_matrix(), dtype=torch.float32, device=dev)
+
+    # Step 4: Apply the rotation matrix
+    rotated_positions = torch.einsum('ij,nj->ni', rotation_matrix_torch, data.pos) #torch.matmul(points, rotation_matrix_torch.T)
+
+    data.pos = torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
 
 def canonicalize_molecule(data):
@@ -129,6 +142,9 @@ def apply_fwd_pass(model, data, max_nodes=29):
     if 'Transformer' in str(type(model)):
         x, mask = preprocess_qm9(data, max_nodes=max_nodes) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
+    elif 'MLP' in str(type(model)):
+        x = preprocess_data_for_MLP(data)
+        outputs = model(x.view(x.shape[0], -1))
     else:
         outputs = model(data)
     return outputs
@@ -141,10 +157,14 @@ def check_equivariance(train_loader, model):
         data, expected = data.to(device), expected.to(device)
         outputs = apply_fwd_pass(model, data)
     
-        canon_data = canonicalize_molecule(data) # change this to apply a random rotation!
-        outputs_on_canon = apply_fwd_pass(model, canon_data)
+        # canon_data = canonicalize_molecule(data) # change this to apply a random rotation!
+        # outputs_on_canon = apply_fwd_pass(model, canon_data)
+
+        quaternion = generate_random_quaternion()
+        rot_data = rotate_molecule(data, quaternion, mode='quaternion')
+        outputs_on_rot = apply_fwd_pass(model, rot_data)
     
-        print(f'Equivariance Difference: {torch.linalg.norm(outputs - outputs_on_canon)}')
+        print(f'Equivariance Difference: {torch.linalg.norm(outputs - outputs_on_rot)}')
         counter += 1
         if counter > 10:
             break
@@ -154,7 +174,8 @@ def preprocess_qm9(data, max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    node_features, mask = to_dense_batch(data.x, batch=data.batch, max_num_nodes=max_nodes)
+    node_feats = torch.cat((data.x, data.pos), 1) # new addition
+    node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
     return node_features, mask
 
 def pad_features(data, max_nodes, input_dim):
