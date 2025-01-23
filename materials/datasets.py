@@ -115,35 +115,33 @@ class DetectRotatedQM9Dataset(QM9):
         return data, label
 
 class DetectRotatedMD17Dataset(MD17):
-    def __init__(self, root, molecule="aspirin",split="train", rotated_class_balance=0.5, apply_random_rot_frac=False, canonicalize=False): #, quat_ids=None):
+    def __init__(self, root, molecule="aspirin", split="train", rotated_class_balance=0.5, apply_random_rot_frac=False, canonicalize=False):
         super().__init__(root, name=molecule)
         self.split = split
-
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
-
         self.rotated_class_balance = rotated_class_balance
+        self.apply_random_rot_frac = apply_random_rot_frac
+        self.canonicalize = canonicalize
 
-        # generate random quaternions up here
-        ds_len = super().__len__
+        # Precompute the dataset with rotations during initialization
+        print('Initializing dataset...')
+        self.preprocessed_data = []
+        for idx in range(super().__len__()):
+            data = super().__getitem__(idx)
+            if self.canonicalize:
+                data = canonicalize_molecule(data)
 
-        self.canonicalize = canonicalize # before doing anything, canonicalize the data
+            if torch.rand(1)[0] < self.rotated_class_balance:
+                if self.apply_random_rot_frac > 0 and torch.rand(1)[0] < self.apply_random_rot_frac:
+                    data = rotate_molecule(data, generate_random_quaternion())
+                label = 1
+            else:
+                label = 0
 
+            self.preprocessed_data.append((data, label))
+        print('Dataset initialized!')
 
     def __getitem__(self, idx):
-        data = super().__getitem__(idx)
+        return self.preprocessed_data[idx]
 
-        if self.canonicalize:
-          data = canonicalize_molecule(data)
-
-        if torch.rand(1)[0] < self.rotated_class_balance: # "transformed" dataset is randomly rotated some fraction of the time
-          if self.apply_random_rot_frac > 0 and torch.rand(1)[0] < self.apply_random_rot_frac:
-            data = rotate_molecule(data, generate_random_quaternion())
-
-            #data.pos = 100*torch.ones(data.pos.shape).to(data.pos.device)
-
-          label = 1
-        else:
-          label = 0
-
-        return data, label
+    def __len__(self):
+        return len(self.preprocessed_data)
