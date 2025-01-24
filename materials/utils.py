@@ -138,9 +138,9 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="QM9", max_nodes=29):
     if 'Transformer' in str(type(model)):
-        x, mask = preprocess_qm9(data, max_nodes=max_nodes) # x is just node features, nothing edgy
+        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
@@ -170,13 +170,31 @@ def check_equivariance(train_loader, model):
             break
 
 # Data Preparation
-def preprocess_qm9(data, max_nodes=29):
+def preprocess(data, dataset_type = "QM9", max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    node_feats = torch.cat((data.x, data.pos), 1) # new addition
-    node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
-    return node_features, mask
+    if dataset_type == "QM9":
+        node_feats = torch.cat((data.x, data.pos), 1) # new addition
+        node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
+        return node_features, mask
+    elif dataset_type == "MD17":
+        # For this task, we just need the positions of the atoms
+        pos = data.pos  # Positions of atoms (num_nodes, 3)
+        atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
+
+        # Convert atomic numbers to one-hot encoding
+        # Assuming the maximum number of atom types in the MD17 dataset
+        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=max_nodes).float()
+
+        # Node features are the concatenation of atom positions and atom type features
+        # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
+        node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
+        # Use `to_dense_batch` to group features by batch
+        node_features, mask = to_dense_batch(node_features, batch=data.batch)
+        return node_features, mask
+    else:
+        raise ValueError(f"unsupported dataset type: {dataset_type}")
 
 def pad_features(data, max_nodes, input_dim):
     """

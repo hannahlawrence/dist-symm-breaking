@@ -17,8 +17,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 import utils 
-from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerForQM9,TransformerForMD17Rotation
-from datasets import RotatedMD17Dataset, DetectRotatedMD17Dataset
+from models import TransformerModel
+from datasets import DetectRotatedMD17Dataset
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -87,7 +87,7 @@ def main():
     train_dataset = torch.utils.data.Subset(dataset, train_indices)
     val_dataset = torch.utils.data.Subset(dataset, test_indices)
 
-    batch_size = 5
+    batch_size = 128
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
@@ -98,82 +98,105 @@ def main():
     hidden_dim = 128
     num_heads = 2
     num_layers = 2
-    output_dim = 1
+    output_dim = 2
+    dataset_type = "MD17"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = TransformerForMD17Rotation(
+    model = TransformerModel(
         num_node_features=num_node_features,
         hidden_dim=hidden_dim,
         num_heads=num_heads,
         num_layers=num_layers,
         output_dim=output_dim,
         max_nodes=max_nodes,
+        use_pos_embedding = True
     ).to(device)
 
     optimizer = optim.Adam(model.parameters(), lr=1e-5)
-    criterion = nn.BCELoss()
+    criterion = nn.CrossEntropyLoss()
 
     print(f'Model has {sum(p.numel() for p in model.parameters() if p.requires_grad)} parameters')
 
-    num_epochs = 151
-    train_losses, val_losses = [], []
-    train_accuracies, val_accuracies = [], []
-    start_time = time.time()
-    best_train_accuracy = 0.0
+    # Training Loop
+    num_epochs = 301
+    train_losses = []
+    val_losses = []
+    train_accuracies = []  # List to store training accuracy for each epoch
+    val_accuracies = []    # List to store validation accuracy for each epoch
     best_val_accuracy = 0.0
+    best_train_accuracy = 0.0
+    start_time = time.time()
 
     for epoch in range(num_epochs):
-        model.train()
         running_loss, running_acc = 0.0, 0.0
+        
+        model.train()
+        
         for batch in train_loader:
             data, expected = batch
-            data, expected = data.to(device), expected.to(device)
+            data = data.to(device)
+            expected = expected.to(device)
             optimizer.zero_grad()
-            node_features = prepare_data_for_rotation(data, num_atom_types)
-            outputs = model(node_features)
-            loss = criterion(outputs.view(-1), expected.float())
+            
+            # Forward pass
+            outputs = utils.apply_fwd_pass(model, data, dataset_type, num_atom_types)
+            # Compute loss
+            loss = criterion(outputs, expected.long())
             loss.backward()
             optimizer.step()
+            
             running_loss += loss.item()
-            predicted = (outputs.view(-1) > 0.5).float()
-            running_acc += (predicted == expected).float().mean().item()
+            
+            # Compute accuracy for the current batch
+            with torch.no_grad():
+                running_acc += utils.classification_loss(outputs, expected)
 
+        # Calculate average loss and accuracy for the epoch
         epoch_train_loss = running_loss / len(train_loader)
-        epoch_train_acc = running_acc / len(train_loader)
+        epoch_train_acc = running_acc / len(train_loader)  # Normalize accuracy
         train_losses.append(epoch_train_loss)
         train_accuracies.append(epoch_train_acc)
-
+        
+        # Check and update the best training accuracy
         if epoch_train_acc > best_train_accuracy:
             best_train_accuracy = epoch_train_acc
-
+        
+        # Validation
+        val_loss, val_acc = 0.0, 0.0
         model.eval()
-        val_loss, running_val_acc = 0.0, 0.0
         with torch.no_grad():
             for batch in val_loader:
                 data, expected = batch
                 data, expected = data.to(device), expected.to(device)
-                node_features = prepare_data_for_rotation(data, num_atom_types)
-                outputs = model(node_features)
-                val_loss += criterion(outputs.view(-1), expected.float()).item()
-                predicted = (outputs.view(-1) > 0.5).float()
-                running_val_acc += (predicted == expected).float().mean().item()
-
+                
+                # Forward pass
+                outputs = utils.apply_fwd_pass(model, data, dataset_type, num_atom_types)
+                
+                # Compute loss
+                val_loss += criterion(outputs, expected.long()).item()
+                
+                # Compute accuracy for the current batch
+                val_acc += utils.classification_loss(outputs, expected)
+                
+        # Calculate average loss and accuracy for the epoch
         epoch_val_loss = val_loss / len(val_loader)
-        epoch_val_acc = running_val_acc / len(val_loader)
+        epoch_val_acc = val_acc / len(val_loader)  # Normalize accuracy
         val_losses.append(epoch_val_loss)
         val_accuracies.append(epoch_val_acc)
-
+        
+        # Check and update the best validation accuracy
         if epoch_val_acc > best_val_accuracy:
             best_val_accuracy = epoch_val_acc
-
+        
+        # Print progress
         if epoch % 10 == 0:
-            elapsed_time = (time.time() - start_time) / 60.0
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.4f}, Train Accuracy: {epoch_train_acc:.4f}")
             print(f"Validation Loss: {epoch_val_loss:.4f}, Validation Accuracy: {epoch_val_acc:.4f}")
+            elapsed_time = (time.time() - start_time) / 60.0
             print(f"Elapsed Time: {elapsed_time:.2f} minutes")
 
-        # After training, write the best accuracies for the current molecule to the shared file
-    with open('all_best_accuracies.txt', 'a') as f:
+    # After training, write the best accuracies for the current molecule to the shared file
+    with open('all_best_accuracies_new_model.txt', 'a') as f:
         f.write(f"{molecule}:\n")
         f.write(f"Best Training Accuracy: {best_train_accuracy:.4f}\n")
         f.write(f"Best Validation Accuracy: {best_val_accuracy:.4f}\n")
@@ -182,6 +205,7 @@ def main():
     print(f"Best Training Accuracy: {best_train_accuracy:.4f}")
     print(f"Best Validation Accuracy: {best_val_accuracy:.4f}")
 
+    # Plot loss and accuracy
     epochs = list(range(1, num_epochs + 1))
     save_plot(
         epochs, train_losses, val_losses,
