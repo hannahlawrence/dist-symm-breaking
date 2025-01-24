@@ -178,14 +178,15 @@ class EquivariantMPNN(nn.Module):
 
 # non-rotation-equivariant transformer (so just permutations)
 # Transformer Model
-class TransformerForQM9(nn.Module):
-    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29):
+class TransformerModel(nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,use_pos_embedding = True):
         super().__init__()
         self.max_nodes = max_nodes
-
+        self.use_pos_embedding = use_pos_embedding
         # Embedding layers for nodes
         self.node_embedding = nn.Linear(num_node_features, hidden_dim)
-        self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
+        if self.use_pos_embedding:
+            self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
 
         # Transformer encoder
         encoder_layer = nn.TransformerEncoderLayer(
@@ -209,7 +210,10 @@ class TransformerForQM9(nn.Module):
         """
 
         # Embed nodes
-        x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        if self.use_pos_embedding:
+            x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        else:
+            x = self.node_embedding(x)
 
         # Apply transformer
         out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
@@ -219,3 +223,31 @@ class TransformerForQM9(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
+    
+class TransformerForMD17Rotation(torch.nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
+        super(TransformerForMD17Rotation, self).__init__()
+        self.embedding = torch.nn.Linear(num_node_features, hidden_dim)  # Embedding the node features (positions)
+        self.transformer_layers = torch.nn.ModuleList([
+            torch.nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=num_heads) for _ in range(num_layers)
+        ])
+        self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
+        self.max_nodes = max_nodes
+
+    def forward(self, node_features):
+        # Data contains 'pos' (positions of atoms)
+        #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
+        x = self.embedding(node_features)  # Embed the positions into a hidden space
+        
+        # Reshape for Transformer: (max_nodes, batch_size, hidden_dim)
+        x = x.view(self.max_nodes, -1, x.size(-1)) 
+        
+        # Pass through transformer layers
+        for layer in self.transformer_layers:
+            x = layer(x)
+        
+        x = x.mean(dim=0)  # Aggregate over nodes (atoms)
+
+        # Final output layer with sigmoid to produce probability (between 0 and 1)
+        output = self.fc_out(x)
+        return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1

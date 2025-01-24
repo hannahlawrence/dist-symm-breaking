@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
-from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions, normalize_outputs, unnormalize_outputs
+from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
 
 class RotatedQM9Dataset(QM9):
@@ -222,7 +222,9 @@ class DetectRotatedMD17Dataset(MD17):
             if torch.rand(1)[0] < self.rotated_class_balance:
                 if self.apply_random_rot_frac > 0 and torch.rand(1)[0] < self.apply_random_rot_frac:
                     data = rotate_molecule(data, generate_random_quaternion())
-                label = 1
+                    label = 1
+                else:
+                    label = 0
             else:
                 label = 0
 
