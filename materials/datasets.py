@@ -47,44 +47,6 @@ class RotatedQM9Dataset(QM9):
 
         return rotated_data
 
-class RotatedMD17Dataset(MD17):
-    def __init__(self, root, quaternions, molecule = "aspirin", split="train", apply_random_rot_frac=False, quat_ids=None):
-        super().__init__(root, name=molecule)
-        self.split = split
-
-        #self.data, self.slices = self.processed_paths()
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
-
-        # generate random quaternions up here
-        ds_len = super().__len__
-        self.quaternions = quaternions #giant_list_of_fixed_quaternions
-        self.quat_ids = quat_ids
-
-
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx)
-
-        if self.apply_random_rot_frac > 0:
-            if torch.rand(1)[0] < self.apply_random_rot_frac:
-            # hang on, don't we want this to happen deterministically?
-            # also do we need a deep copy?
-                data = rotate_molecule(data, generate_random_quaternion())
-
-        quaternion = self.quaternions[idx] #generate_random_quaternion()
-        rotated_data = rotate_molecule(data, quaternion)
-        #print('quaternion shape at generation', quaternion.shape)
-        rotated_data.quaternion = torch.tensor(quaternion, dtype=torch.float32).reshape(1,4)
-        if self.quat_ids is not None:
-          rotated_data.quat_id = self.quat_ids[idx]
-          label = rotated_data.quat_id
-        else:
-          label = rotated_data.quaternion
-
-        return rotated_data
-
-
-
 class DetectRotatedQM9Dataset(QM9):
     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
         
@@ -236,3 +198,53 @@ class DetectRotatedMD17Dataset(MD17):
 
     def __len__(self):
         return len(self.preprocessed_data)
+    
+class AugmentedMD17Dataset(MD17):
+    def __init__(self, root, split="train", molecule = "aspirin",transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
+        super().__init__(root,name=molecule)
+        self.split = split
+        self.molecule = molecule
+        self.apply_random_rot_frac = apply_random_rot_frac
+
+        # generate random quaternions up here
+        ds_len = super().__len__
+        num_elts = ds_len()
+
+        self.transformed_class_balance = transformed_class_balance
+        self.fixed_rotation = fixed_rotation
+        self.fixed_transform = fixed_transform
+        self.fixed_quaternions = fixed_quaternions
+        if fixed_rotation and self.fixed_quaternions is None:
+           self.fixed_quaternions = generate_many_random_quaternions(ds_len())
+
+        if self.fixed_transform:
+            do_rotation = torch.rand(num_elts) < apply_random_rot_frac
+            self.do_rotation = do_rotation
+
+        self.means = self.data.energy.mean(dim=0, keepdim=True)
+        self.stds = self.data.energy.std(dim=0, keepdim=True)
+
+    #def normalize(self, arr):
+    #    return normalize_outputs(arr, means=self.means, stds=self.stds)
+
+    #def unnormalize(self, arr):
+    #    return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+
+    def __getitem__(self, idx):
+        data = super().__getitem__(idx)
+
+        if self.fixed_transform:
+            do_rotation = self.do_rotation[idx]
+        else:
+            do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
+
+        if do_rotation:
+            if self.fixed_rotation:
+                rot_to_apply = self.fixed_quaternions[idx]
+            else:
+                rot_to_apply = generate_random_quaternion()
+            data = rotate_molecule(data, rot_to_apply)
+
+        label = (data.energy - self.means) / self.stds
+
+        return data, label
