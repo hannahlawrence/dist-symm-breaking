@@ -132,6 +132,8 @@ def normalized_mse(a, b):
   return torch.linalg.norm(a-b) / torch.linalg.norm(a)
 
 def classification_loss(outputs, targets):
+  # outputs is batch x num_classes
+  # targets is batch, array of integers
   total = targets.size(0)
   _, predicted = torch.max(outputs, 1)
   correct = (predicted == targets).sum().item()
@@ -214,3 +216,10 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     return padded_x
 
 
+
+def new_empty_dict(existing_dict, value=[]): 
+    # make a new dictionary with the same keys as existing_dict and each value equal to value
+    new_dict = {}
+    for ky, _ in existing_dict.items():
+        new_dict[ky] = value
+    return new_dict

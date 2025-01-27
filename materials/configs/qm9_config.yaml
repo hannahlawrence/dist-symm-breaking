@@ -1,0 +1,6 @@
+defaults:
+  - dataset: default_dataset
+  - model: default_model
+  - training: default_training
+
+experiment_name: "baseline_experiment"

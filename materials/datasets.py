@@ -140,11 +140,11 @@ class AugmentedQM9Dataset(QM9):
         self.means = self.data.y.mean(dim=0, keepdim=True)
         self.stds = self.data.y.std(dim=0, keepdim=True)
 
-    def normalize(self, arr):
-        return normalize_outputs(arr, means=self.means, stds=self.stds)
+    # def normalize(self, arr):
+    #     return normalize_outputs(arr, means=self.means, stds=self.stds)
 
-    def unnormalize(self, arr):
-        return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+    # def unnormalize(self, arr):
+    #     return unnormalize_outputs(arr, means=self.means, stds=self.stds)
 
     def __getitem__(self, idx):
         data = super().__getitem__(idx)
