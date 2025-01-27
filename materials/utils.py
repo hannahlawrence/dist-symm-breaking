@@ -138,9 +138,9 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="QM9", max_nodes=29):
     if 'Transformer' in str(type(model)):
-        x, mask = preprocess_qm9(data, max_nodes=max_nodes) # x is just node features, nothing edgy
+        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
@@ -170,13 +170,31 @@ def check_equivariance(train_loader, model):
             break
 
 # Data Preparation
-def preprocess_qm9(data, max_nodes=29):
+def preprocess(data, dataset_type = "QM9", max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    node_feats = torch.cat((data.x, data.pos), 1) # new addition
-    node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
-    return node_features, mask
+    if dataset_type == "QM9":
+        node_feats = torch.cat((data.x, data.pos), 1) # new addition
+        node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
+        return node_features, mask
+    elif dataset_type == "MD17":
+        # For this task, we just need the positions of the atoms
+        pos = data.pos  # Positions of atoms (num_nodes, 3)
+        atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
+
+        # Convert atomic numbers to one-hot encoding
+        # Assuming the maximum number of atom types in the MD17 dataset
+        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=max_nodes).float()
+
+        # Node features are the concatenation of atom positions and atom type features
+        # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
+        node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
+        # Use `to_dense_batch` to group features by batch
+        node_features, mask = to_dense_batch(node_features, batch=data.batch)
+        return node_features, mask
+    else:
+        raise ValueError(f"unsupported dataset type: {dataset_type}")
 
 def pad_features(data, max_nodes, input_dim):
     """
@@ -192,92 +210,7 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     """
     Preprocess a QM9 sample to pad features and remove edge information.
     """
+    padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
+    return padded_x
 
-    node_feats = torch.cat((data.x, data.pos), 1)
-    inputs, _ = to_dense_batch(x=node_feats, batch=data.batch, fill_value=0, max_num_nodes=max_nodes)
-    return inputs
 
-def center_coords(coords):
-    center = torch.sum(coords, 0) / 3
-    centered_coords = coords - center.view(1,3)
-    return centered_coords
-
-def compute_PCA(coords, center=True):
-    # n x 3
-    if center:
-        coords = center_coords(coords)
-    XXT = torch.matmul(coords.permute(1,0), coords)
-    U,S,V = torch.svd(XXT)
-    return U, S, V
-
-def is_planar(coords, cutoff=1e-3):
-    U, S, V = compute_PCA(coords)
-    if torch.min(S) < cutoff:
-        return True, S
-    else:
-        return False, S
-
-def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
-    """
-    Convert a PyTorch Geometric graph to an RDKit molecule using only atom types
-    and positions (no edge/bond information).
-
-    Args:
-        data: A PyTorch Geometric Data object containing:
-            - species: Node features tensor where each row represents an atom type
-            - pos: Node position coordinates (N x 3 tensor)
-
-    Returns:
-        mol: RDKit Molecule object
-    """
-    # Create empty editable mol object
-    mol = Chem.RWMol()
-
-    # Add atoms
-    atomic_numbers = data["z"]
-    atom_idxs = []
-    for atomic_num in atomic_numbers:
-        atom = Chem.Atom(int(atomic_num))
-        idx = mol.AddAtom(atom)
-        atom_idxs.append(idx)
-
-    # Convert to non-editable molecule
-    mol = mol.GetMol()
-
-    # Create a conformer to store 3D positions
-    conf = Chem.Conformer(mol.GetNumAtoms())
-    for i, position in enumerate(data["pos"]):
-        x, y, z = position.tolist()
-        conf.SetAtomPosition(i, (float(x), float(y), float(z)))
-
-    mol.AddConformer(conf)
-
-    # add bonds as edges?
-    mol = Chem.RWMol(mol)
-    num_edges = int(data.edge_index.shape[1])
-    for e in range(num_edges):
-        a, b = data.edge_index[0,e], data.edge_index[1,e]
-        if a<b:
-            mol.AddBond(atom_idxs[a], atom_idxs[b], Chem.BondType.SINGLE)
-
-    
-    return mol
-
-def visualize_qm9_data(data):
-    mol = to_rdkit_molecule(data)
-    view = py3Dmol.view(
-        data=Chem.MolToMolBlock(mol),  # Convert the RDKit molecule for py3Dmol
-        style={"stick": {}, "sphere": {"scale": 0.3}}
-    )
-    view.zoomTo()
-    view.show()
-
-def normalize_outputs(arr, means, stds):
-    dev = arr.device
-    # arr is batch by 12
-    # returns something batch by 12
-    return (arr - means[:, 4:16].to(dev)) / stds[:, 4:16].to(dev)
-
-def unnormalize_outputs(arr, means, stds):
-    dev = arr.device
-    return (arr * stds[:, 4:16].to(dev)) + means[:, 4:16].to(dev)
