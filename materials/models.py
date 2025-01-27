@@ -178,14 +178,15 @@ class EquivariantMPNN(nn.Module):
 
 # non-rotation-equivariant transformer (so just permutations)
 # Transformer Model
-class TransformerForQM9(nn.Module):
-    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29):
+class TransformerModel(nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,use_pos_embedding = True):
         super().__init__()
         self.max_nodes = max_nodes
-
+        self.use_pos_embedding = use_pos_embedding
         # Embedding layers for nodes
         self.node_embedding = nn.Linear(num_node_features, hidden_dim)
-        self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
+        if self.use_pos_embedding:
+            self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
 
         # Transformer encoder
         encoder_layer = nn.TransformerEncoderLayer(
@@ -209,7 +210,10 @@ class TransformerForQM9(nn.Module):
         """
 
         # Embed nodes
-        x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        if self.use_pos_embedding:
+            x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        else:
+            x = self.node_embedding(x)
 
         # Apply transformer
         out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
@@ -219,46 +223,31 @@ class TransformerForQM9(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
+    
+class TransformerForMD17Rotation(torch.nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
+        super(TransformerForMD17Rotation, self).__init__()
+        self.embedding = torch.nn.Linear(num_node_features, hidden_dim)  # Embedding the node features (positions)
+        self.transformer_layers = torch.nn.ModuleList([
+            torch.nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=num_heads) for _ in range(num_layers)
+        ])
+        self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
+        self.max_nodes = max_nodes
 
-class CustomMLP(nn.Module):
-    def __init__(self, input_features, output_features, hidden_features, num_layers, dropout=0.1):
-        """
-        Initializes a customizable MLP.
+    def forward(self, node_features):
+        # Data contains 'pos' (positions of atoms)
+        #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
+        x = self.embedding(node_features)  # Embed the positions into a hidden space
         
-        Args:
-            input_features (int): Number of input features.
-            output_features (int): Number of output features.
-            hidden_features (int): Number of hidden features in each layer.
-            num_layers (int): Number of hidden layers.
-            dropout (float): Dropout rate (default: 0.1).
-        """
-        super().__init__()
+        # Reshape for Transformer: (max_nodes, batch_size, hidden_dim)
+        x = x.view(self.max_nodes, -1, x.size(-1)) 
         
-        # Create a list to hold the layers
-        layers = []
+        # Pass through transformer layers
+        for layer in self.transformer_layers:
+            x = layer(x)
         
-        # Input layer
-        layers.append(nn.Linear(input_features, hidden_features))
-        layers.append(nn.LayerNorm(hidden_features))
-        layers.append(nn.ReLU())
-        layers.append(nn.Dropout(dropout))
-        
-        # Hidden layers
-        for _ in range(num_layers - 1):
-            layers.append(nn.Linear(hidden_features, hidden_features))
-            layers.append(nn.LayerNorm(hidden_features))
-            layers.append(nn.ReLU())
-            layers.append(nn.Dropout(dropout))
-        
-        # Output layer
-        layers.append(nn.Linear(hidden_features, output_features))
-        
-        # Combine layers into a sequential block
-        self.mlp = nn.Sequential(*layers)
+        x = x.mean(dim=0)  # Aggregate over nodes (atoms)
 
-    def forward(self, x):
-        return self.mlp(x)
-
-# Example usage:
-# model = CustomMLP(input_features=128, output_features=10, hidden_features=256, num_layers=3, dropout=0.2)
-# print(model)
+        # Final output layer with sigmoid to produce probability (between 0 and 1)
+        output = self.fc_out(x)
+        return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1
