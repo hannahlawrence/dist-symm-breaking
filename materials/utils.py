@@ -15,6 +15,8 @@ import py3Dmol
 from rdkit import Chem
 import torch_geometric
 import torch_geometric.datasets
+import matplotlib.pyplot as plt
+from datetime import datetime
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -222,12 +224,30 @@ def new_empty_dict(existing_dict, value=[]):
         new_dict[ky] = value
     return new_dict
 
-def get_datasets(dataset_cfg):
+def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
+    plt.figure()
+    for ky, val in dct.items():
+        plt.plot(val, label=ky)
+    plt.xlabel(xlabel)
+    plt.ylabel(ylabel)
+    plt.legend()
+    plt.savefig(savename)
+    if show:
+        plt.show()
 
-    return train_set, val_set, test_set
+def plot_results(results, save_prefix, aux_criteria, show=False):
+    loss_dict = {'train': results['train_losses'], 'val': results['val_losses'], 'test': results['test_losses']}
+    simple_loss_plot(loss_dict, savename=f'{save_prefix}_losses.pdf')
 
-def get_model(model_cfg):
+    for ky in aux_criteria.keys():
+        loss_dict = {'train': results[f'train_{ky}'], 'val': results[f'val_{ky}'], 'test': results[f'test_{ky}']}
+        simple_loss_plot(loss_dict, savename=f'{save_prefix}_{ky}.pdf', ylabel=ky)
 
+def get_timestamp_for_filename():
+    """
+    Get the current date and time as a string suitable for use in file names.
+    Returns:
+        str: A timestamp string in the format YYYY-MM-DD_HH-MM-SS.
+    """
+    return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     
-
-    return model
