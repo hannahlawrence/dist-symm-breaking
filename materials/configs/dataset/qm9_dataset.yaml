@@ -1,6 +1,17 @@
-default_dataset:
-  name: "qm9" # or md17
-  transform_args:
-    transformed_class_balance: 0.5
-  num_classes: ??
-  num_inputs: 14
+name: "qm9" # or md17
+transform_args:
+  transformed_class_balance: 0.5
+task: "detect_transform" # "regression"
+num_classes: 2 # used for the model
+num_inputs: 14 # used for the model 
+#data_dir: # set optionally, otherwise assumed to be in $DATA_DIR/name
+
+split_args:
+  use_full_dataset: False 
+  subset_size: 1000 
+  train_prop: 0.8 # defined relative to the subset
+  test_prop: 0.2 # must add to 1
+  validation_args: 
+    do_cross_validation: False
+    num_folds: 3
+    val_prop: 0.25 # relative proportion of the training set! only relevant if not doing cross_validation

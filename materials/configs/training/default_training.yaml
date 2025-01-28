@@ -1,4 +1,7 @@
-default_training:
-  epochs: 100
-  learning_rate: 1e-5
+epochs: 10
+learning_rate: 1e-5
 #  optimizer: "adam"
+batch_size: 128
+print_every: 20
+verbose: True
+use_wandb: False
