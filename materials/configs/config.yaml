@@ -1,6 +1,7 @@
 defaults:
-  - dataset: default_dataset
-  - model: default_model
+  - dataset: qm9_dataset
+  - model: transformer
   - training: default_training
+  - _self_
 
 experiment_name: "baseline_experiment"

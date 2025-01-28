@@ -1,0 +1,6 @@
+default_dataset:
+  name: "qm9" # or md17
+  transform_args:
+    transformed_class_balance: 0.5
+  num_classes: ??
+  num_inputs: 14

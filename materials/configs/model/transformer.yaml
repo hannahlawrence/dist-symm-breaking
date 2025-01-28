@@ -1,7 +1,7 @@
 default_model:
-  name: "TransformerForQM9"
+  name: "TransformerModel"
   model_args:
-    num_node_features: train_dataset[0][0].x.size(1)
+    num_node_features: ${dataset.num_inputs} #11 #train_dataset[0][0].x.size(1)
     max_nodes: 29  # Maximum number of nodes (atoms) in QM9
     hidden_dim: 128
     num_heads: 4
