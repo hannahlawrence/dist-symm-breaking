@@ -1,4 +1,4 @@
 default_training:
   epochs: 100
   learning_rate: 1e-5
-  optimizer: "adam"
+#  optimizer: "adam"

@@ -86,6 +86,7 @@ def train_model(model, dataloaders, criterion, optimizer, aux_criteria={'accurac
             current_time = time.time()
             elapsed_time = (current_time - start_time)/60.0
             print(f'\n Elapsed: {elapsed_time:.2f} min')
+    return train_losses, val_losses, train_aux_criteria, val_aux_criteria
 
 def evaluate_model(model, val_loader, criterion, aux_criteria, device=torch.device('cpu'), verbose=True):
     # validation

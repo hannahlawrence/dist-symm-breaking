@@ -215,11 +215,19 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
     return padded_x
 
-
-
 def new_empty_dict(existing_dict, value=[]): 
     # make a new dictionary with the same keys as existing_dict and each value equal to value
     new_dict = {}
     for ky, _ in existing_dict.items():
         new_dict[ky] = value
     return new_dict
+
+def get_datasets(dataset_cfg):
+
+    return train_set, val_set, test_set
+
+def get_model(model_cfg):
+
+    
+
+    return model
