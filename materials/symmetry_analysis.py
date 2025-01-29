@@ -175,7 +175,7 @@ point_clouds_2 = []
 for data_0, data_1 in zip(loader_0, loader_1):
     # print(data_0[0].pos.shape)
     # print(data_1[0].pos.shape)
-    pos_diff = data_0[0].pos - data_1[0].pos
+    # pos_diff = data_0[0].pos - data_1[0].pos
     if torch.any(pos_diff != 0):
         print("pos_diff contains non-zero elements.")
     else:
