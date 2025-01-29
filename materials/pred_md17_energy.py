@@ -133,9 +133,9 @@ def main():
     # Prepare datasets
     dataset = AugmentedMD17Dataset(
         root=datadir, molecule=molecule,apply_random_rot_frac=0.0)
-    test_indices_df = pd.read_csv('splits/index_test_01.csv', header=None)
+    test_indices_df = pd.read_csv('md17_splits/index_test_01.csv', header=None)
     test_indices = test_indices_df[0].tolist()
-    train_indices_df = pd.read_csv('splits/index_train_01.csv', header=None)
+    train_indices_df = pd.read_csv('md17_splits/index_train_01.csv', header=None)
     train_indices = train_indices_df[0].tolist()
 
     train_dataset = torch.utils.data.Subset(dataset, train_indices)
@@ -158,7 +158,7 @@ def main():
     num_heads = 8
     num_layers = 8
     output_dim = 1
-    dataset_type = "MD17"
+    dataset_type = "md17"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = TransformerModel(
@@ -179,8 +179,8 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, T_max=num_epochs, eta_min=1e-6)
     output_dim = 1  # Predicting a scalar energy value
     # Update loss function to Mean Squared Error for regression
-    energy_loss = nn.L1Loss()
-    force_loss = nn.L1Loss()
+    energy_loss = nn.MSELoss()
+    force_loss = nn.MSELoss()
     energy_weight = 1
     force_weight = 1
     # Training Loop
@@ -246,29 +246,34 @@ def main():
             # Validation
             val_loss = 0.0
             model.eval()
-            with torch.no_grad():
-                for batch in val_loader:
-                    # Prepare the data
-                    forces = forces.reshape((len(data.energy) * num_atoms, 3)).to(device)
-                    data = data.to(device)
-                    expected = expected.to(device).float().view(-1, 1)
-                    
-                    # Forward pass: Compute model outputs (e.g., energy)
-                    outputs = utils.apply_fwd_pass(model, data, dataset_type, num_atom_types)
+            #with torch.no_grad():
+            for batch in val_loader:
+                # Prepare the data
+                #forces = forces.reshape((len(data.energy) * num_atoms, 3)).to(device)
+                data, expected, forces = batch
+                forces = forces.reshape((len(data.energy) * num_atoms, 3)).to(device)
+                data = data.to(device)
+                expected = expected.to(device).float().view(-1, 1)
 
-                    # Compute energy loss
-                    eloss = energy_loss(outputs, expected)
-                    
-                    # Compute forces using the model (negative gradient of energy)
-                    data.pos.requires_grad_()  # Enable gradient computation for positions
-                    forces_pred = -data.pos.grad  # Negative gradient for forces
-                    floss = force_loss(forces_pred, forces)  # Force loss
+                data.pos.requires_grad_()  # Enable gradient computation for positions
+                
+                # Forward pass: Compute model outputs (e.g., energy)
+                outputs = utils.apply_fwd_pass(model, data, dataset_type, num_atom_types)
 
-                    # Combine energy and force losses
-                    total_loss = energy_weight*eloss + force_weight*floss
-                    
-                    # Accumulate the validation loss
-                    val_loss += total_loss.item()
+                # Compute energy loss
+                eloss = energy_loss(outputs, expected)
+                with torch.enable_grad():
+                    grad_outputs = torch.ones_like(outputs)
+                    forces_pred = -torch.autograd.grad(outputs, data.pos, grad_outputs=grad_outputs, create_graph=False)[0]
+                # Compute forces using the model (negative gradient of energy)
+                #forces_pred = -data.pos.grad  # Negative gradient for forces
+                #floss = force_loss(forces_pred, forces)  # Force loss
+
+                # Combine energy and force losses
+                total_loss = energy_weight*eloss + force_weight*floss
+                
+                # Accumulate the validation loss
+                val_loss += total_loss.item()
                     
             # Calculate average validation loss
             epoch_val_loss = val_loss / len(val_loader)
