@@ -1,14 +1,20 @@
 name: "qm9" # or md17
-transform_args:
-  transformed_class_balance: 0.5
 task: "detect_transform" # "regression"
-num_classes: 2 # used for the model
-num_inputs: 14 # used for the model 
+detection_args:
+  transformed_class_balance: 0.5
+augment_args:
+  do_augment: True
+  canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
+  transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+num_classes: 12 #2 # used for the model
+num_inputs: 14 # may be used for the model 
+num_inputs_without_pos: 11 # may be used for the model 
 #data_dir: # set optionally, otherwise assumed to be in $DATA_DIR/name
+max_nodes: 29
 
 split_args:
-  use_full_dataset: False 
-  subset_size: 1000 
+  use_full_dataset: True 
+  subset_size: 0 #1000 
   train_prop: 0.8 # defined relative to the subset
   test_prop: 0.2 # must add to 1
   validation_args: 
