@@ -107,7 +107,7 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     # Step 4: Apply the rotation matrix
     rotated_positions = torch.einsum('ij,nj->ni', rotation_matrix_torch, data.pos) #torch.matmul(points, rotation_matrix_torch.T)
 
-    data.pos = torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
+    data.pos = rotated_positions.clone().detach() #torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
 
 def canonicalize_molecule(data):
@@ -214,6 +214,7 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     """
     Preprocess a QM9 sample to pad features and remove edge information.
     """
+    breakpoint()
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
     return padded_x
 
@@ -251,3 +252,24 @@ def get_timestamp_for_filename():
     """
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     
+def get_qm9_means_stds(qm9dataset):
+    means = qm9dataset.y.mean(dim=0, keepdim=True)
+    stds = qm9dataset.y.std(dim=0, keepdim=True)
+    return means, stds
+
+def get_md17_means_stds(md17dataset):
+    means = md17dataset.data.energy.mean(dim=0, keepdim=True)
+    stds = md17dataset.data.energy.std(dim=0, keepdim=True)
+    return means, stds
+
+def get_label_from_qm9_element(data, means, stds):
+    label = (data.y[0, 4:16] - means[0, 4:16]) / stds[0, 4:16]
+    return label
+
+def get_label_from_md17_element(data, means, stds):
+    label = (data.energy - means) / stds
+    return label
+
+def memoized_rotation(data, idx, fixed_quaternions):
+    new_data = rotate_molecule(data, fixed_quaternions[idx])
+    return new_data

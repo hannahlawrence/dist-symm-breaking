@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
-from torch_geometric.datasets import QM9
+from torch_geometric.datasets import QM9, MD17
 from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
@@ -22,7 +22,7 @@ import time
 import utils 
 import models
 from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP
-from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -40,33 +40,64 @@ else:
 
 data_dir = os.environ['DATA_DIR']
 
+def get_fixed_quaternions():
+    # load fixed quaternions if already computed, otherwise generate and save them
+    fixed_quaternions_file_name = os.path.join(data_dir, 'fixed_quaternions.pkl')
+    if os.path.exists(fixed_quaternions_file_name):
+        with open(fixed_quaternions_file_name, 'rb') as f:
+            fixed_quaternions = pickle.load(f)
+    else:
+        fixed_quaternions = utils.generate_many_random_quaternions(130831)
+        with open(fixed_quaternions_file_name, 'wb') as f:
+            pickle.dump(fixed_quaternions, f)   
+    return fixed_quaternions
+
 def get_dataset(dataset_cfg, dataset_dir):
     dset_name = dataset_cfg.name 
     dset_task = dataset_cfg.task
-    transformed_class_balance = dataset_cfg.transform_args.transformed_class_balance
+    detection_args = dataset_cfg.detection_args
+    augment_args = dataset_cfg.augment_args
+
+    fixed_quaternions = get_fixed_quaternions() 
 
     if dset_name == 'qm9':
-        fixed_quaternions_file_name = os.path.join(data_dir, 'fixed_quaternions.pkl')
-        if os.path.exists(fixed_quaternions_file_name):
-            with open(fixed_quaternions_file_name, 'rb') as f:
-                fixed_quaternions = pickle.load(f)
-        else:
-            fixed_quaternions = utils.generate_many_random_quaternions(130831)
-            with open(fixed_quaternions_file_name, 'wb') as f:
-                pickle.dump(fixed_quaternions, f)
+        base_dataset = QM9(root=dataset_dir)
+        means, stds = utils.get_qm9_means_stds(base_dataset)
+
+        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
+        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
+    elif dset_name == 'md17':
+        base_dataset = MD17(root=dataset_dir)
+        means, stds = utils.get_md17_means_stds(base_dataset)
+
+        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        # canonicalize_operator = # TO FILL OUT (not as important)
+        label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+
+    if augment_args.do_augment:
+        transform_list = []
+        if augment_args.canonicalize > 0:
+            transform_list.append((canonicalize_operator, augment_args.canonicalize))
+        if augment_args.transform > 0:
+            transform_list.append((transform_operator, augment_args.transform))
+        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
     else:
-        fixed_quaternions = None
-    if dset_task == 'detect_transform' and dset_name == 'qm9':
+        processed_dataset = base_dataset 
+
+    if dataset_cfg.task == 'detect_transform':
+        transformed_class_balance = detection_args.transformed_class_balance 
+        dataset = MetaDetectionDataset(base_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+    else:
+        dataset = processed_dataset
+
+    if dset_task == 'detect_transform':
         criterion = nn.CrossEntropyLoss()
         aux_criteria = {'accuracy': utils.classification_loss}
-
-        dataset = DetectRotatedQM9Dataset(root=dataset_dir, transformed_class_balance=transformed_class_balance, apply_random_rot_frac=1, canonicalize=False, trivial_test=False, fixed_quaternions=fixed_quaternions)
     else:
         criterion = nn.MSELoss()
+        aux_criteria = {}
         # want: unnormalized L1 for qm9...but that is not a single number I suppose
-        dataset = AugmentedQM9Dataset(root=dataset_dir, transformed_class_balance=transformed_class_balance, apply_random_rot_frac=1)
-
-    # how to handle saving model checkpoints for evaluation???
 
     return dataset, criterion, aux_criteria
 
@@ -114,11 +145,7 @@ def get_model(model_cfg):
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg):
     # Print the loaded configuration
-    print('type(cfg)', type(cfg))
     print("Configuration:\n", OmegaConf.to_yaml(cfg))
-
-    # get datasets
-    print('dataset config', OmegaConf.to_yaml(cfg.dataset))
     
     if 'save_dir' in cfg:
         save_dir = f'{cfg.save_dir}'

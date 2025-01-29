@@ -70,9 +70,9 @@ class PositionAwareConv(MessagePassing):
 
 # Step 2: Full MoleculeNet model
 class MoleculeNetWithPositions(nn.Module):
-    def __init__(self, hidden_dim=64, num_classes=-1):
+    def __init__(self, input_dim=11, hidden_dim=64, num_classes=-1):
         super().__init__()
-        self.conv1 = PositionAwareConv(11, hidden_dim)  # 11 = QM9 atom features
+        self.conv1 = PositionAwareConv(input_dim, hidden_dim)  # 11 = QM9 atom features
         self.conv2 = PositionAwareConv(hidden_dim, hidden_dim)
         self.fc1 = nn.Linear(hidden_dim, hidden_dim)
         self.as_classification_problem = (num_classes > 0)
