@@ -1,0 +1,5 @@
+defaults:
+  - dataset: qm9_detection
+  - model: transformer
+  - training: default_training
+  - _self_

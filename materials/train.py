@@ -1,0 +1,144 @@
+from torch.utils.data import DataLoader, TensorDataset, random_split
+import matplotlib.pyplot as plt
+import numpy as np
+import pickle
+import time
+import copy
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torch_geometric.datasets import QM9
+from torch_geometric.loader import DataLoader
+from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
+from torch_geometric.utils import add_self_loops, degree, to_dense_batch
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.spatial.transform import Rotation as R
+from sklearn.model_selection import train_test_split
+import time
+
+import utils 
+from utils import new_empty_dict
+from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+import os
+import wandb
+
+# Set random seed for reproducibility
+# torch.manual_seed(42)
+    
+def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
+    # criterion is loss for backprop
+    # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
+
+    start_time = time.time()
+    train_losses, val_losses, test_losses = [], [], []
+    train_aux_criteria, val_aux_criteria, test_aux_criteria = new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]) # dictionaries of empty lists
+
+    num_train_batch = len(dataloaders['train'])
+    for epoch in range(num_epochs):
+
+        running_loss = 0.0
+        running_aux_criteria = new_empty_dict(aux_criteria, value=0) 
+        model.train()
+        for batch in dataloaders['train']:
+            data, expected = batch
+            data, expected = data.to(device), expected.to(device)
+            optimizer.zero_grad()
+
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
+            loss = criterion(outputs, expected) 
+
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item()
+            with torch.no_grad():
+                for ac_name, aux_criterion in aux_criteria.items(): # compute auxiliary metrics for this batch, add to running total
+                    aux_loss_value = aux_criterion(outputs, expected)
+                    running_aux_criteria[ac_name] += aux_loss_value
+
+        # Evaluate model
+        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
+
+        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
+
+        # Convert to epoch-level metrics
+        epoch_train_loss = running_loss / num_train_batch
+        train_losses.append(epoch_train_loss)
+        val_losses.append(epoch_val_loss)
+        test_losses.append(epoch_test_loss)
+
+        if use_wandb:
+            wandb.log({"epoch": epoch, "train_loss": epoch_train_loss})
+            wandb.log({"epoch": epoch, "val_loss": epoch_val_loss})
+            wandb.log({"epoch": epoch, "test_loss": epoch_test_loss})
+
+        for ac_name, _ in aux_criteria.items():
+            epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
+            train_aux_criteria[ac_name].append(epoch_train_criteria)
+            val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
+            test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
+
+            if use_wandb:
+                wandb.log({"epoch": epoch, f"train_{ac_name}": epoch_train_criteria})
+                wandb.log({"epoch": epoch, f"val_{ac_name}": epoch_val_criteria[ac_name]})
+                wandb.log({"epoch": epoch, f"test_{ac_name}": epoch_test_criteria[ac_name]})
+        
+
+        if verbose and epoch % print_every == 0:
+            print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
+            for i, (ac_name, _) in enumerate(aux_criteria.items()):
+                print(f" Train {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+            print(f"\nValidation Loss: {epoch_val_loss:.2f}", end="")
+            for i, (ac_name, _) in enumerate(aux_criteria.items()):
+                print(f" Validation {ac_name}: {val_aux_criteria[ac_name][-1]:.2f}", end="")
+            current_time = time.time()
+            elapsed_time = (current_time - start_time)/60.0
+            print(f'\n Elapsed: {elapsed_time:.2f} min')
+
+    results = {'train_losses': train_losses, 'val_losses': val_losses, 'test_losses': test_losses}
+    lowest_val_loss_ind = int(torch.argmin(torch.tensor(val_losses)))
+    results['lowest_val_loss_ind'] = lowest_val_loss_ind 
+    results['best_test_loss'] = test_losses[lowest_val_loss_ind]
+    for ac_name, _ in aux_criteria.items():
+        results[f'train_{ac_name}'] = train_aux_criteria[ac_name]
+        results[f'val_{ac_name}'] = val_aux_criteria[ac_name]
+        results[f'test_{ac_name}'] = test_aux_criteria[ac_name]
+
+        results[f'best_test_{ac_name}'] = test_aux_criteria[ac_name][lowest_val_loss_ind]
+    if save_dir is not None:
+        checkpoint_path = os.path.join(save_dir, f'model.pt')
+        results['checkpoint_path'] = checkpoint_path
+        torch.save(model.state_dict(), checkpoint_path)
+
+    elapsed_time = (current_time - start_time)/60.0
+    results['elapsed_time'] = elapsed_time
+    
+    return results
+
+def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_type, device=torch.device('cpu'), verbose=True):
+    # validation
+    model.eval()
+    
+    val_loss = 0.0
+    epoch_val_criteria = new_empty_dict(aux_criteria, value=0) 
+    num_val_batch = len(val_loader)
+    with torch.no_grad():
+        for batch in val_loader:
+            data, expected = batch
+            data, expected = data.to(device), expected.to(device)
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
+
+            for ac_name, aux_criterion in aux_criteria.items():
+                epoch_val_criteria[ac_name] += aux_criterion(outputs, expected)
+
+            val_loss += criterion(outputs, expected).item() #.mean().item() # not sure why .mean().item() was here?
+
+        epoch_val_loss = val_loss / num_val_batch
+
+        for ac_name, _ in aux_criteria.items():
+            epoch_val_criteria[ac_name] /= num_val_batch
+
+        return epoch_val_loss, epoch_val_criteria
+        

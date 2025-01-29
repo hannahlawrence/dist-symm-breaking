@@ -4,14 +4,18 @@ import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
 from torch_geometric.loader import DataLoader
+from torch.utils.data import Dataset
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree
+from torch.utils.data import Dataset
+
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
 from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
+import random
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -46,6 +50,109 @@ class RotatedQM9Dataset(QM9):
           label = rotated_data.quaternion
 
         return rotated_data
+
+class MetaDetectionDataset(torch.utils.data.Dataset):
+    """
+    Data class for the binary classification problem of distinguishing between transformed and untransformed datapoints
+
+    Parameters:
+        base_dataset (torch.utils.data.Dataset): the base dataset to be transformed
+
+        transform_operator (function): operator that applies the transform to an element of base_dataset (excluding the label). note that this operator should be deterministic; for example, a new rotation should not be randomly drawn every time the transform_operator is called. for this reason, transform_operator should also accept idx (the index in the dataset) as input
+
+        transformed_class_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform
+
+    """
+    # transform_operator can do the precomputed rotation stuff
+    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5):
+        super().__init__()
+
+        self.base_dataset = base_dataset
+        self.transform_operator = transform_operator
+        self.transformed_class_balance = transformed_class_balance
+
+        dataset_size = len(self.base_dataset)
+
+        # pick out which indices will be transformed
+        transformed_inds = random.sample(range(dataset_size), int(transformed_class_balance*dataset_size))
+        
+        transformed_mask = torch.zeros(dataset_size).bool()
+        transformed_mask[transformed_inds] = True
+
+        self.transformed_inds = transformed_inds
+        self.untransformed_inds = torch.where(torch.logical_not(transformed_mask))[0]
+        self.transformed_mask = transformed_mask
+
+    def __len__(self):
+        return len(self.base_dataset)
+
+    def __getitem__(self, idx):
+        data = self.base_dataset[idx]
+
+        if self.transformed_mask[idx]:
+            data = self.transform_operator(data, idx)
+            label = 1
+        else:
+            label = 0
+
+        return data, label
+    
+class MetaAugmentedDataset(torch.utils.data.Dataset):
+    """
+    Data class for adjusting the distributions on orbits of an underlying base dataset.
+
+    Parameters:
+        base_dataset (torch.utils.data.Dataset): the base dataset to be transformed
+
+        transform_list (list): a list of tuples (transform_operator, transformed_class_balance) that will be applied in order. transform_operator depends on the datapoint and idx and should be deterministic (otherwise, it can be applied in the dataloader like a usual train-time augmentation). transformed_class_balance is between 0.0 and 1.0 and describes the fraction of the dataset that this transform will apply to. **the transforms will be applied in the order that they are listed** 
+
+            for example, transform_list might look like: [(apply_canonicalization_function, 1.0), (apply_rotation_function, 0.5)]
+            after both are applied, the dataset is then half canonicalized, half randomly rotated. **we are assuming that the label is invariant to this transform! the code may need to be updated for equivariant tasks*
+
+        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values. if None, no labels are made!
+
+    """
+    def __init__(self, base_dataset, transform_list, label_operator=None):
+        super().__init__()
+
+        self.base_dataset = base_dataset
+        self.transform_list = transform_list
+        self.transformed_inds = []
+        self.untransformed_inds = []
+        self.transformed_masks = []
+
+        dataset_size = len(self.base_dataset)
+        for _, transformed_class_balance in transform_list:
+
+            # pick out which indices will be transformed
+            transformed_inds = random.sample(range(dataset_size), int(transformed_class_balance*dataset_size))
+            transformed_mask = torch.zeros(dataset_size).bool()
+            transformed_mask[transformed_inds] = True
+            self.transformed_masks.append(transformed_mask)
+            self.transformed_inds.append(transformed_inds)
+            untransformed_inds = torch.where(torch.logical_not(transformed_mask))[0]
+            self.untransformed_inds.append(untransformed_inds)
+
+        self.label_operator = label_operator
+
+    def __len__(self):
+        return len(self.base_dataset)
+
+    def __getitem__(self, idx):
+        data = self.base_dataset[idx]
+
+        if self.label_operator is not None:
+            label = self.label_operator(data)
+        
+        for i, (transform_operator, _) in enumerate(self.transform_list):
+            if self.transformed_masks[i][idx]:
+                data = transform_operator(data, idx)
+
+        if self.label_operator is None:
+            return data
+        else:
+            return data, label
+
 
 class DetectRotatedQM9Dataset(QM9):
     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
@@ -140,11 +247,11 @@ class AugmentedQM9Dataset(QM9):
         self.means = self.data.y.mean(dim=0, keepdim=True)
         self.stds = self.data.y.std(dim=0, keepdim=True)
 
-    def normalize(self, arr):
-        return normalize_outputs(arr, means=self.means, stds=self.stds)
+    # def normalize(self, arr):
+    #     return normalize_outputs(arr, means=self.means, stds=self.stds)
 
-    def unnormalize(self, arr):
-        return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+    # def unnormalize(self, arr):
+    #     return unnormalize_outputs(arr, means=self.means, stds=self.stds)
 
     def __getitem__(self, idx):
         data = super().__getitem__(idx)

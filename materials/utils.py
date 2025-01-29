@@ -15,6 +15,8 @@ import py3Dmol
 from rdkit import Chem
 import torch_geometric
 import torch_geometric.datasets
+import matplotlib.pyplot as plt
+from datetime import datetime
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -105,7 +107,7 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     # Step 4: Apply the rotation matrix
     rotated_positions = torch.einsum('ij,nj->ni', rotation_matrix_torch, data.pos) #torch.matmul(points, rotation_matrix_torch.T)
 
-    data.pos = torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
+    data.pos = rotated_positions.clone().detach() #torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
 
 def canonicalize_molecule(data):
@@ -132,13 +134,15 @@ def normalized_mse(a, b):
   return torch.linalg.norm(a-b) / torch.linalg.norm(a)
 
 def classification_loss(outputs, targets):
+  # outputs is batch x num_classes
+  # targets is batch, array of integers
   total = targets.size(0)
   _, predicted = torch.max(outputs, 1)
   correct = (predicted == targets).sum().item()
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, dataset_type="QM9", max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
     if 'Transformer' in str(type(model)):
         x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
@@ -170,21 +174,21 @@ def check_equivariance(train_loader, model):
             break
 
 # Data Preparation
-def preprocess(data, dataset_type = "QM9", max_nodes=29):
+def preprocess(data, dataset_type = "qm9", max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    if dataset_type == "QM9":
+    if dataset_type == "qm9":
         node_feats = torch.cat((data.x, data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
-    elif dataset_type == "MD17":
+    elif dataset_type == "md17":
         # For this task, we just need the positions of the atoms
         pos = data.pos  # Positions of atoms (num_nodes, 3)
         atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
 
         # Convert atomic numbers to one-hot encoding
-        # Assuming the maximum number of atom types in the MD17 dataset
+        # Assuming the maximum number of atom types in the md17 dataset
         atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=max_nodes).float()
 
         # Node features are the concatenation of atom positions and atom type features
@@ -197,6 +201,7 @@ def preprocess(data, dataset_type = "QM9", max_nodes=29):
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
 def pad_features(data, max_nodes, input_dim):
+    # this needs to be fixed to work with a batch...
     """
     Pad the node features of a molecule to have a fixed number of nodes.
     """
@@ -208,9 +213,64 @@ def pad_features(data, max_nodes, input_dim):
 # Custom transform to prepare data for the MLP
 def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     """
-    Preprocess a QM9 sample to pad features and remove edge information.
+    Preprocess a qm9 sample to pad features and remove edge information.
     """
+    breakpoint()
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
     return padded_x
 
+def new_empty_dict(existing_dict, value=[]): 
+    # make a new dictionary with the same keys as existing_dict and each value equal to value
+    new_dict = {}
+    for ky, _ in existing_dict.items():
+        new_dict[ky] = value
+    return new_dict
 
+def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
+    plt.figure()
+    for ky, val in dct.items():
+        plt.plot(val, label=ky)
+    plt.xlabel(xlabel)
+    plt.ylabel(ylabel)
+    plt.legend()
+    plt.savefig(savename)
+    if show:
+        plt.show()
+
+def plot_results(results, save_prefix, aux_criteria, show=False):
+    loss_dict = {'train': results['train_losses'], 'val': results['val_losses'], 'test': results['test_losses']}
+    simple_loss_plot(loss_dict, savename=f'{save_prefix}_losses.pdf')
+
+    for ky in aux_criteria.keys():
+        loss_dict = {'train': results[f'train_{ky}'], 'val': results[f'val_{ky}'], 'test': results[f'test_{ky}']}
+        simple_loss_plot(loss_dict, savename=f'{save_prefix}_{ky}.pdf', ylabel=ky)
+
+def get_timestamp_for_filename():
+    """
+    Get the current date and time as a string suitable for use in file names.
+    Returns:
+        str: A timestamp string in the format YYYY-MM-DD_HH-MM-SS.
+    """
+    return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    
+def get_qm9_means_stds(qm9dataset):
+    means = qm9dataset.y.mean(dim=0, keepdim=True)
+    stds = qm9dataset.y.std(dim=0, keepdim=True)
+    return means, stds
+
+def get_md17_means_stds(md17dataset):
+    means = md17dataset.data.energy.mean(dim=0, keepdim=True)
+    stds = md17dataset.data.energy.std(dim=0, keepdim=True)
+    return means, stds
+
+def get_label_from_qm9_element(data, means, stds):
+    label = (data.y[0, 4:16] - means[0, 4:16]) / stds[0, 4:16]
+    return label
+
+def get_label_from_md17_element(data, means, stds):
+    label = (data.energy - means) / stds
+    return label
+
+def memoized_rotation(data, idx, fixed_quaternions):
+    new_data = rotate_molecule(data, fixed_quaternions[idx])
+    return new_data

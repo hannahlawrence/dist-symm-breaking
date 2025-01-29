@@ -1,0 +1,232 @@
+from torch.utils.data import DataLoader, TensorDataset, random_split
+import matplotlib.pyplot as plt
+import numpy as np
+import pickle
+import time
+import copy
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torch_geometric.datasets import QM9, MD17
+from torch_geometric.loader import DataLoader
+from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
+from torch_geometric.utils import add_self_loops, degree, to_dense_batch
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.spatial.transform import Rotation as R
+from sklearn.model_selection import train_test_split
+import time
+
+import utils 
+import models
+from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP
+from datasets import MetaDetectionDataset, MetaAugmentedDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+
+from train import train_model
+import hydra
+import omegaconf
+from omegaconf import DictConfig, OmegaConf
+import random
+import os
+import wandb
+from datetime import datetime
+
+if torch.cuda.is_available():
+    device = torch.device('cuda')
+else:
+    device = torch.device('cpu')
+
+data_dir = os.environ['DATA_DIR']
+
+def get_fixed_quaternions():
+    # load fixed quaternions if already computed, otherwise generate and save them
+    fixed_quaternions_file_name = os.path.join(data_dir, 'fixed_quaternions.pkl')
+    if os.path.exists(fixed_quaternions_file_name):
+        with open(fixed_quaternions_file_name, 'rb') as f:
+            fixed_quaternions = pickle.load(f)
+    else:
+        fixed_quaternions = utils.generate_many_random_quaternions(627983) #130831)
+        with open(fixed_quaternions_file_name, 'wb') as f:
+            pickle.dump(fixed_quaternions, f)   
+    return fixed_quaternions
+
+def get_dataset(dataset_cfg, dataset_dir):
+    dset_name = dataset_cfg.name 
+    dset_task = dataset_cfg.task
+    detection_args = dataset_cfg.detection_args
+    augment_args = dataset_cfg.augment_args
+
+    fixed_quaternions = get_fixed_quaternions() 
+
+    if dset_name == 'qm9':
+        base_dataset = QM9(root=dataset_dir)
+        means, stds = utils.get_qm9_means_stds(base_dataset)
+
+        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
+        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
+    elif dset_name == 'md17':
+        base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
+        means, stds = utils.get_md17_means_stds(base_dataset)
+
+        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        # canonicalize_operator = # TO FILL OUT (not as important)
+        label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+
+    if augment_args.do_augment:
+        transform_list = []
+        if augment_args.canonicalize > 0:
+            transform_list.append((canonicalize_operator, augment_args.canonicalize))
+        if augment_args.transform > 0:
+            transform_list.append((transform_operator, augment_args.transform))
+        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
+    else:
+        processed_dataset = base_dataset 
+
+    if dataset_cfg.task == 'detect_transform':
+        transformed_class_balance = detection_args.transformed_class_balance 
+        dataset = MetaDetectionDataset(base_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+    else:
+        dataset = processed_dataset
+
+    if dset_task == 'detect_transform':
+        criterion = nn.CrossEntropyLoss()
+        aux_criteria = {'accuracy': utils.classification_loss}
+    else:
+        criterion = nn.MSELoss()
+        aux_criteria = {}
+        # want: unnormalized L1 for qm9...but that is not a single number I suppose
+
+    return dataset, criterion, aux_criteria
+
+def get_train_test(dataset, dataset_cfg):
+    # should I make a meta dataset class? helpful for MNIST and future datasets too
+
+    dataset_len = len(dataset)
+    if dataset_cfg.split_args.use_full_dataset:
+        train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop) 
+    else:
+        indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
+        train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop)
+
+    train_set = torch.utils.data.Subset(dataset, train_indices)
+    test_set = torch.utils.data.Subset(dataset, test_indices)
+
+    return train_set, test_set
+
+def get_validation(train_set_full, dataset_cfg):
+    train_size = len(train_set_full)
+
+    train_indices, val_indices = train_test_split(range(train_size), test_size=dataset_cfg.split_args.validation_args.val_prop)
+
+    train_set = torch.utils.data.Subset(train_set_full, train_indices)
+    val_set = torch.utils.data.Subset(train_set_full, val_indices)
+
+    return train_set, val_set
+
+def get_loaders(datasets, batch_size):
+    dataloaders = {}
+    for ky, dset in datasets.items():
+        if ky == 'train':
+            shuffle = True
+        else:
+            shuffle = False
+        dataloaders[ky] = DataLoader(dset, batch_size=batch_size, shuffle=shuffle)
+    return dataloaders
+
+def get_model(model_cfg):
+
+    model_class = getattr(models, model_cfg.name)
+    model = model_class(**model_cfg.model_args)
+    return model.to(device)
+
+@hydra.main(version_base=None, config_path="configs", config_name="config")
+def main(cfg):
+    # Print the loaded configuration
+    print("Configuration:\n", OmegaConf.to_yaml(cfg))
+    
+    if 'save_dir' in cfg:
+        save_dir = f'{cfg.save_dir}'
+    else:
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}'
+    
+    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'
+
+    checkpoint_dir = os.path.join(data_dir, os.path.join('checkpoints', save_dir)) # save the model somewhere with a lot of storage, then will make a symbolic link
+    os.makedirs(checkpoint_dir, exist_ok=True)
+
+    # make a new directory 
+    save_dir = os.path.join('results', save_dir)
+    os.makedirs(save_dir, exist_ok=True)
+
+    if cfg.training.use_wandb:
+        primitive_cfg = omegaconf.OmegaConf.to_container(
+            cfg, resolve=True, throw_on_missing=True
+        )
+        wandb.init(project='dist-symm-breaking',
+        name=save_dir,
+        tags=[cfg.dataset.name, cfg.dataset.task],
+        group=cfg.dataset.name,
+        config=primitive_cfg)
+
+    # save random quaternions to a file or load if exists already
+
+    if data_dir not in cfg.dataset:
+        dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
+    dataset, criterion, aux_criteria = get_dataset(cfg.dataset, dataset_dir=dataset_dir)
+
+    train_set_full, test_set = get_train_test(dataset, cfg.dataset)
+
+    # get model
+    model = get_model(cfg.model)
+
+    # get optimizer
+    optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
+
+    # TODO: add cross validation later!
+
+    # if cfg.dataset.split_args.validation_args.do_cross_validation:
+    #     # call training loop over all splits
+
+    # else:
+
+    train_set, val_set = get_validation(train_set_full, cfg.dataset)
+    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
+    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size)
+
+    train_results = train_model(model=model, 
+    dataloaders=dataloaders, 
+    criterion=criterion,  # e.g. cross entropy loss
+    optimizer=optimizer, # TODO: add early stopping + evaluate test error 
+    aux_criteria=aux_criteria,   # e.g. accuracy
+    num_epochs=cfg.training.epochs, 
+    device=device, 
+    print_every=cfg.training.print_every, 
+    verbose=cfg.training.verbose,
+    use_wandb=cfg.training.use_wandb,
+    dataset_type=cfg.dataset.name,
+    save_dir=checkpoint_dir)
+
+    # make a symbolic link
+    os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
+
+    results = {'train_results': train_results, 'config': cfg}
+ 
+    # inside the directory: automatically save the relevant plots + train/val loss in a pickle file
+    results_file = os.path.join(save_dir, 'results.pkl')
+    with open(results_file, 'wb') as f:
+        pickle.dump(results, f)
+    
+    # make plots to save
+    utils.plot_results(train_results, aux_criteria=aux_criteria, save_prefix=os.path.join(save_dir, 'plot'))
+
+    # w and b logging? <-- last thing to add
+    if cfg.training.use_wandb:
+        wandb.finish()
+
+
+
+if __name__ == "__main__":
+    main()
