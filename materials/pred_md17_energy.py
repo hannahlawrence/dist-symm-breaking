@@ -154,7 +154,7 @@ def main():
     num_node_features = int(num_atom_types + 3)
     max_nodes = int(num_atoms)
     # can overfit w/ 512 and no dropout for aspirin/ethanol
-    hidden_dim = 512
+    hidden_dim = 128
     num_heads = 8
     num_layers = 8
     output_dim = 1
