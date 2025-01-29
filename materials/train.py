@@ -28,7 +28,7 @@ import wandb
 # Set random seed for reproducibility
 # torch.manual_seed(42)
     
-def train_model(model, dataloaders, criterion, optimizer, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
+def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
@@ -47,7 +47,7 @@ def train_model(model, dataloaders, criterion, optimizer, save_dir=None, aux_cri
             data, expected = data.to(device), expected.to(device)
             optimizer.zero_grad()
 
-            outputs = utils.apply_fwd_pass(model, data)
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
             loss = criterion(outputs, expected) 
 
             loss.backward()
@@ -59,9 +59,9 @@ def train_model(model, dataloaders, criterion, optimizer, save_dir=None, aux_cri
                     running_aux_criteria[ac_name] += aux_loss_value
 
         # Evaluate model
-        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, device=device, verbose=verbose)
+        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
 
-        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, device=device, verbose=verbose)
+        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
 
         # Convert to epoch-level metrics
         epoch_train_loss = running_loss / num_train_batch
@@ -113,7 +113,7 @@ def train_model(model, dataloaders, criterion, optimizer, save_dir=None, aux_cri
         torch.save(model.state_dict(), checkpoint_path)
     return results
 
-def evaluate_model(model, val_loader, criterion, aux_criteria, device=torch.device('cpu'), verbose=True):
+def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_type, device=torch.device('cpu'), verbose=True):
     # validation
     model.eval()
     
@@ -124,7 +124,7 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, device=torch.devi
         for batch in val_loader:
             data, expected = batch
             data, expected = data.to(device), expected.to(device)
-            outputs = utils.apply_fwd_pass(model, data)
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
 
             for ac_name, aux_criterion in aux_criteria.items():
                 epoch_val_criteria[ac_name] += aux_criterion(outputs, expected)
