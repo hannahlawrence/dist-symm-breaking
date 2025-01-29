@@ -111,6 +111,10 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir
         checkpoint_path = os.path.join(save_dir, f'model.pt')
         results['checkpoint_path'] = checkpoint_path
         torch.save(model.state_dict(), checkpoint_path)
+
+    elapsed_time = (current_time - start_time)/60.0
+    results['elapsed_time'] = elapsed_time
+    
     return results
 
 def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_type, device=torch.device('cpu'), verbose=True):
