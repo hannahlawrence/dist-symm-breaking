@@ -200,8 +200,8 @@ class DetectRotatedMD17Dataset(MD17):
         return len(self.preprocessed_data)
     
 class AugmentedMD17Dataset(MD17):
-    def __init__(self, root, split="train", molecule = "aspirin",transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
-        super().__init__(root,name=molecule)
+    def __init__(self, root, split="train", molecule="aspirin", transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None):
+        super().__init__(root, name=molecule)
         self.split = split
         self.molecule = molecule
         self.apply_random_rot_frac = apply_random_rot_frac
@@ -215,20 +215,35 @@ class AugmentedMD17Dataset(MD17):
         self.fixed_transform = fixed_transform
         self.fixed_quaternions = fixed_quaternions
         if fixed_rotation and self.fixed_quaternions is None:
-           self.fixed_quaternions = generate_many_random_quaternions(ds_len())
+            self.fixed_quaternions = generate_many_random_quaternions(ds_len())
 
         if self.fixed_transform:
             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
             self.do_rotation = do_rotation
+        
+        self.conversion = 0.043364  # convert to eV
 
+        # Convert energy from kcal/mol to eV
+        self.data.energy = self.data.energy #* self.conversion
+
+        # Recompute means and stds after conversion to eV
         self.means = self.data.energy.mean(dim=0, keepdim=True)
         self.stds = self.data.energy.std(dim=0, keepdim=True)
 
-    #def normalize(self, arr):
-    #    return normalize_outputs(arr, means=self.means, stds=self.stds)
+        # compute force means
+        self.force_means = self.data.force.mean(dim=0,keepdim=True)
+        self.force_stds = self.data.force.std(dim=0, keepdim=True)
+    def normalize(self, arr,value = "energy"):
+        if value == "energy":
+            return (arr - self.means) / self.stds
+        else:
+            return (arr - self.force_means) / self.force_stds
 
-    #def unnormalize(self, arr):
-    #    return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+    def unnormalize(self, arr,value="energy"):
+        if value == "energy":
+            return (arr * self.stds) + self.means
+        else:
+            return (arr - self.force_means) / self.force_stds
 
     def __getitem__(self, idx):
         data = super().__getitem__(idx)
@@ -245,6 +260,7 @@ class AugmentedMD17Dataset(MD17):
                 rot_to_apply = generate_random_quaternion()
             data = rotate_molecule(data, rot_to_apply)
 
-        label = (data.energy - self.means) / self.stds
-
-        return data, label
+        # Normalize the energy label
+        label = self.normalize(data.energy)#(data.energy - self.means) / self.stds
+        forces = self.normalize(data.force,value="forces")
+        return data, label, forces

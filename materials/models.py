@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
+import math
 from torch_geometric.datasets import QM9
 from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
@@ -178,6 +179,7 @@ class EquivariantMPNN(nn.Module):
 
 # non-rotation-equivariant transformer (so just permutations)
 # Transformer Model
+'''
 class TransformerModel(nn.Module):
     def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,use_pos_embedding = True):
         super().__init__()
@@ -223,31 +225,199 @@ class TransformerModel(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
-    
-class TransformerForMD17Rotation(torch.nn.Module):
-    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
-        super(TransformerForMD17Rotation, self).__init__()
-        self.embedding = torch.nn.Linear(num_node_features, hidden_dim)  # Embedding the node features (positions)
-        self.transformer_layers = torch.nn.ModuleList([
-            torch.nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=num_heads) for _ in range(num_layers)
-        ])
-        self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
+'''
+class TransformerModel(nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,
+                 use_pos_embedding=True, dropout=0.1, weight_decay=1e-5, normalize_energy=True):
+        super().__init__()
         self.max_nodes = max_nodes
+        self.use_pos_embedding = use_pos_embedding
+        self.normalize_energy = normalize_energy  # Flag to toggle normalization
+        
+        # Embedding layers for nodes
+        self.node_embedding = nn.Linear(num_node_features, hidden_dim)
+        
+        # Positional encoding (optional)
+        if self.use_pos_embedding:
+            self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
 
-    def forward(self, node_features):
-        # Data contains 'pos' (positions of atoms)
-        #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
-        x = self.embedding(node_features)  # Embed the positions into a hidden space
-        
-        # Reshape for Transformer: (max_nodes, batch_size, hidden_dim)
-        x = x.view(self.max_nodes, -1, x.size(-1)) 
-        
-        # Pass through transformer layers
-        for layer in self.transformer_layers:
-            x = layer(x)
-        
-        x = x.mean(dim=0)  # Aggregate over nodes (atoms)
+        # Transformer encoder
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim, 
+            nhead=num_heads, 
+            dim_feedforward=hidden_dim * 4,
+            dropout=dropout,
+            batch_first=True,
+            norm_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
 
-        # Final output layer with sigmoid to produce probability (between 0 and 1)
-        output = self.fc_out(x)
-        return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1
+        # Layer normalization for better stability
+        self.layer_norm = nn.LayerNorm(hidden_dim)
+
+        # Pooling layer to summarize graph-level representation
+        self.pooling = nn.Linear(hidden_dim, hidden_dim)
+
+        # Output layer for energy prediction
+        self.energy_layer = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, output_dim)  # energy output (scalar)
+        )
+        
+        # Normalization parameters (to be computed during training)
+        self.energy_mean = None
+        self.energy_std = None
+
+        # Weight decay regularization (L2)
+        self.weight_decay = weight_decay
+
+    def normalize_energy_fn(self, energy):
+        if self.energy_mean is not None and self.energy_std is not None:
+            # Normalize energy
+            return (energy - self.energy_mean) / self.energy_std
+        return energy
+
+    def denormalize_energy_fn(self, energy):
+        if self.energy_mean is not None and self.energy_std is not None:
+            # Denormalize energy
+            return energy * self.energy_std + self.energy_mean
+        return energy
+
+    def forward(self, x, mask=None):
+        """
+        x: [batch_size, max_nodes, num_node_features]
+        mask: [batch_size, max_nodes], binary mask for padding
+        """
+        
+        # Embed nodes
+        if self.use_pos_embedding:
+            x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        else:
+            x = self.node_embedding(x)
+
+        # Apply transformer
+        out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
+
+        # Pooling (mean over all nodes in the molecule)
+        pooled = torch.sum(out * mask.unsqueeze(-1), dim=1) / mask.sum(dim=1, keepdim=True)
+
+        # Apply layer normalization after pooling
+        pooled = self.layer_norm(pooled)
+
+        # Predict energy (scalar value)
+        energy = self.energy_layer(pooled)
+
+        if self.normalize_energy:
+            # Normalize energy
+            energy = self.normalize_energy_fn(energy)
+
+        return energy
+
+    def get_optimizer(self, lr=1e-4):
+        # Optimizer with weight decay
+        return torch.optim.AdamW(self.parameters(), lr=lr, weight_decay=self.weight_decay)
+
+    def compute_forces(self, x, energy):
+        # Compute forces (negative gradient of energy with respect to positions)
+        x.requires_grad_()  # Ensure x has a gradient
+        
+        # Compute energy loss and gradients
+        energy_loss = energy.sum()  # Example: sum energy for simplicity
+        energy_loss.backward()
+
+        # Forces are the negative gradient of the energy w.r.t. the positions
+        forces = -x.grad
+
+        if self.normalize_energy:
+            # Denormalize forces by multiplying by the energy std
+            forces = forces * self.energy_std
+
+        return forces, energy_loss
+
+    def update_energy_statistics(self, energy):
+        """
+        Update normalization parameters (mean and std) based on the energy values seen in the dataset.
+        """
+        self.energy_mean = energy.mean()
+        self.energy_std = energy.std()
+
+'''
+class TransformerModel(nn.Module):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,
+                 use_pos_embedding=True, dropout=0.1, weight_decay=1e-5):
+        super().__init__()
+        self.max_nodes = max_nodes
+        self.use_pos_embedding = use_pos_embedding
+        
+        # Embedding layer for nodes
+        self.node_embedding = nn.Linear(num_node_features, hidden_dim)
+        
+        # Positional encoding (sinusoidal)
+        if self.use_pos_embedding:
+            self.positional_encoding = self.sinusoidal_encoding(max_nodes, hidden_dim)
+        
+        # Transformer encoder with pre-layer normalization
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim, 
+            nhead=num_heads, 
+            dim_feedforward=hidden_dim * 8,  # Increased feedforward size
+            dropout=dropout,
+            activation=F.silu,  # Swish activation
+            batch_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        self.layer_norm = nn.LayerNorm(hidden_dim)
+        
+        # Self-attention pooling
+        self.attention_pooling = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.Tanh(),
+            nn.Linear(hidden_dim, 1)
+        )
+        
+        # Output layer
+        self.output_layer = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, output_dim)
+        )
+        
+        # Weight decay regularization
+        self.weight_decay = weight_decay
+    
+    def sinusoidal_encoding(self, max_len, hidden_dim):
+        position = torch.arange(max_len).unsqueeze(1).float()
+        div_term = torch.exp(torch.arange(0, hidden_dim, 2).float() * (-math.log(10000.0) / hidden_dim))
+        pos_encoding = torch.zeros(max_len, hidden_dim)
+        pos_encoding[:, 0::2] = torch.sin(position * div_term)
+        pos_encoding[:, 1::2] = torch.cos(position * div_term)
+        return nn.Parameter(pos_encoding, requires_grad=False)
+    
+    def forward(self, x, mask=None):
+        """
+        x: [batch_size, max_nodes, num_node_features]
+        mask: [batch_size, max_nodes], binary mask for padding
+        """
+        # Embed nodes
+        x = self.node_embedding(x)
+        if self.use_pos_embedding:
+            x = x + self.positional_encoding[:x.size(1)]
+        
+        # Apply layer norm before transformer
+        x = self.layer_norm(x)
+        
+        # Apply transformer
+        out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
+        
+        # Self-attention pooling
+        attn_weights = torch.softmax(self.attention_pooling(out), dim=1)
+        pooled = torch.sum(out * attn_weights, dim=1)
+        
+        # Output prediction
+        return self.output_layer(pooled)
+    
+    def get_optimizer(self, lr=1e-4):
+        return torch.optim.AdamW(self.parameters(), lr=lr, weight_decay=self.weight_decay)
+'''
