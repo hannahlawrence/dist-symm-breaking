@@ -107,12 +107,12 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
         transform_list (list): a list of tuples (transform_operator, transformed_class_balance) that will be applied in order. transform_operator depends on the datapoint and idx and should be deterministic (otherwise, it can be applied in the dataloader like a usual train-time augmentation). transformed_class_balance is between 0.0 and 1.0 and describes the fraction of the dataset that this transform will apply to. **the transforms will be applied in the order that they are listed** 
 
             for example, transform_list might look like: [(apply_canonicalization_function, 1.0), (apply_rotation_function, 0.5)]
-            after both are applied, the dataset is then half canonicalized, half randomly rotated
+            after both are applied, the dataset is then half canonicalized, half randomly rotated. **we are assuming that the label is invariant to this transform! the code may need to be updated for equivariant tasks*
 
-        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values
+        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values. if None, no labels are made!
 
     """
-    def __init__(self, base_dataset, transform_list, label_operator):
+    def __init__(self, base_dataset, transform_list, label_operator=None):
         super().__init__()
 
         self.base_dataset = base_dataset
@@ -140,16 +140,18 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
-        label = self.label_operator(data)
+
+        if self.label_operator is not None:
+            label = self.label_operator(data)
         
-        for i, (transform_operator, transformed_class_balance) in enumerate(self.transform_list):
+        for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
                 data = transform_operator(data, idx)
 
-        return data, label
-
-
-        
+        if self.label_operator is None:
+            return data
+        else:
+            return data, label
 
 
 class DetectRotatedQM9Dataset(QM9):

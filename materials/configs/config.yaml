@@ -1,8 +1,5 @@
 defaults:
-  - _self_
-  - dataset: qm9_dataset
+  - dataset: qm9_detection
   - model: transformer
   - training: default_training
-
-
-experiment_name: "baseline_experiment"
+  - _self_
