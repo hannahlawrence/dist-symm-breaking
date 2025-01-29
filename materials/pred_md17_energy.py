@@ -70,7 +70,7 @@ def evaluate_and_plot(model, subset, num_atom_types,subset_indices,figname="test
         label = label.to(device)
         # Get model prediction
         with torch.no_grad():
-            prediction = utils.apply_fwd_pass(model,data,dataset_type="MD17",max_nodes=num_atom_types) # Assuming the model returns energy predictions
+            prediction = utils.apply_fwd_pass(model,data,dataset_type="md17",max_nodes=num_atom_types) # Assuming the model returns energy predictions
         
         # Unnormalize the predictions and labels
         true_energy = dataset.unnormalize(label.detach().cpu())
@@ -133,9 +133,9 @@ def main():
     # Prepare datasets
     dataset = AugmentedMD17Dataset(
         root=datadir, molecule=molecule,apply_random_rot_frac=0.0)
-    test_indices_df = pd.read_csv('md17_splits/index_test_01.csv', header=None)
+    test_indices_df = pd.read_csv('configs/dataset/md17_splits/index_test_01.csv', header=None)
     test_indices = test_indices_df[0].tolist()
-    train_indices_df = pd.read_csv('md17_splits/index_train_01.csv', header=None)
+    train_indices_df = pd.read_csv('configs/dataset/md17_splits/index_train_01.csv', header=None)
     train_indices = train_indices_df[0].tolist()
 
     train_dataset = torch.utils.data.Subset(dataset, train_indices)
@@ -154,7 +154,7 @@ def main():
     num_node_features = int(num_atom_types + 3)
     max_nodes = int(num_atoms)
     # can overfit w/ 512 and no dropout for aspirin/ethanol
-    hidden_dim = 128
+    hidden_dim = 512
     num_heads = 8
     num_layers = 8
     output_dim = 1
@@ -186,7 +186,7 @@ def main():
     # Training Loop
     train_losses = []
     val_losses = []
-    patience = 500  # Number of epochs to wait for improvement
+    patience = 1000  # Number of epochs to wait for improvement
     best_val_loss = float('inf')
     best_train_loss = float('inf')
     epochs_without_improvement = 0 # Track the best validation loss
@@ -309,7 +309,7 @@ def main():
         # Plot loss
         plot_losses(train_losses, val_losses, epoch + 1)
 
-    model.load_state_dict(torch.load('best_model.pth'))
+    model.load_state_dict(torch.load('best_model_train.pth'))
     model.eval()  # Set the model to evaluation mode
 
     # Test evaluation using MSE
