@@ -47,7 +47,7 @@ def get_fixed_quaternions():
         with open(fixed_quaternions_file_name, 'rb') as f:
             fixed_quaternions = pickle.load(f)
     else:
-        fixed_quaternions = utils.generate_many_random_quaternions(130831)
+        fixed_quaternions = utils.generate_many_random_quaternions(627983) #130831)
         with open(fixed_quaternions_file_name, 'wb') as f:
             pickle.dump(fixed_quaternions, f)   
     return fixed_quaternions
@@ -68,7 +68,7 @@ def get_dataset(dataset_cfg, dataset_dir):
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
         label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
     elif dset_name == 'md17':
-        base_dataset = MD17(root=dataset_dir)
+        base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
         means, stds = utils.get_md17_means_stds(base_dataset)
 
         transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
@@ -174,7 +174,7 @@ def main(cfg):
     # save random quaternions to a file or load if exists already
 
     if data_dir not in cfg.dataset:
-        dataset_dir = os.path.join(data_dir, cfg.dataset.name)
+        dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
     dataset, criterion, aux_criteria = get_dataset(cfg.dataset, dataset_dir=dataset_dir)
 
     train_set_full, test_set = get_train_test(dataset, cfg.dataset)
@@ -206,6 +206,7 @@ def main(cfg):
     print_every=cfg.training.print_every, 
     verbose=cfg.training.verbose,
     use_wandb=cfg.training.use_wandb,
+    dataset_type=cfg.dataset.name,
     save_dir=checkpoint_dir)
 
     # make a symbolic link

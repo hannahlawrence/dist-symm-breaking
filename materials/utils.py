@@ -142,7 +142,7 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, dataset_type="QM9", max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
     if 'Transformer' in str(type(model)):
         x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
@@ -174,21 +174,21 @@ def check_equivariance(train_loader, model):
             break
 
 # Data Preparation
-def preprocess(data, dataset_type = "QM9", max_nodes=29):
+def preprocess(data, dataset_type = "qm9", max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    if dataset_type == "QM9":
+    if dataset_type == "qm9":
         node_feats = torch.cat((data.x, data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
-    elif dataset_type == "MD17":
+    elif dataset_type == "md17":
         # For this task, we just need the positions of the atoms
         pos = data.pos  # Positions of atoms (num_nodes, 3)
         atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
 
         # Convert atomic numbers to one-hot encoding
-        # Assuming the maximum number of atom types in the MD17 dataset
+        # Assuming the maximum number of atom types in the md17 dataset
         atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=max_nodes).float()
 
         # Node features are the concatenation of atom positions and atom type features
@@ -201,6 +201,7 @@ def preprocess(data, dataset_type = "QM9", max_nodes=29):
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
 def pad_features(data, max_nodes, input_dim):
+    # this needs to be fixed to work with a batch...
     """
     Pad the node features of a molecule to have a fixed number of nodes.
     """
@@ -212,7 +213,7 @@ def pad_features(data, max_nodes, input_dim):
 # Custom transform to prepare data for the MLP
 def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     """
-    Preprocess a QM9 sample to pad features and remove edge information.
+    Preprocess a qm9 sample to pad features and remove edge information.
     """
     breakpoint()
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
