@@ -176,11 +176,11 @@ for data_0, data_1 in zip(loader_0, loader_1):
     # print(data_0[0].pos.shape)
     # print(data_1[0].pos.shape)
     # pos_diff = data_0[0].pos - data_1[0].pos
-    if torch.any(pos_diff != 0):
-        print("pos_diff contains non-zero elements.")
-    else:
-        print("pos_diff contains only zero elements.")
-    print(pos_diff)
+    # if torch.any(pos_diff != 0):
+    #     print("pos_diff contains non-zero elements.")
+    # else:
+    #     print("pos_diff contains only zero elements.")
+    # print(pos_diff)
     point_clouds_1.append(data_0[0].pos)
     point_clouds_2.append(data_1[0].pos)
     if len(point_clouds_1) >= N_samples:  
