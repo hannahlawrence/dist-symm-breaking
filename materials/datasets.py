@@ -243,7 +243,6 @@ class AugmentedQM9Dataset(QM9):
         if self.fixed_transform:
             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
             self.do_rotation = do_rotation
-
         self.means = self.data.y.mean(dim=0, keepdim=True)
         self.stds = self.data.y.std(dim=0, keepdim=True)
 
@@ -267,9 +266,7 @@ class AugmentedQM9Dataset(QM9):
             else:
                 rot_to_apply = generate_random_quaternion()
             data = rotate_molecule(data, rot_to_apply)
-
         label = (data.y[0, 4:16] - self.means[0, 4:16]) / self.stds[0, 4:16]
-
         return data, label
 
 class DetectRotatedMD17Dataset(MD17):

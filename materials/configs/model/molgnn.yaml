@@ -1,0 +1,14 @@
+name: "MoleculeGNN"
+model_args:
+  input_dim: ${dataset.num_inputs}              # Node feature dimension
+  edge_dim: 4                                   # Edge feature dimension
+  hidden_dim: 64                               # Hidden layer size
+  num_layers: 3                                 # Number of GNN layers
+  num_classes: 1                                # Output dimension
+  dropout: 0.1                                  # Dropout probability
+  norm: "batch"                                 # Normalization type (batch/layer/none)
+  use_residual: false                          # Whether to use residual connections
+  use_layer_norm: false                         # Whether to use layer normalization
+  use_edge_updates: false                      # Whether to update edge features
+  activation: "relu"                            # Activation function (relu, elu, etc.)
+

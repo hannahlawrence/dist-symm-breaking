@@ -4,7 +4,7 @@ import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9
 from torch_geometric.loader import DataLoader
-from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
+from torch_geometric.nn import GATConv, GCNConv, global_mean_pool, MessagePassing, BatchNorm
 from torch_geometric.utils import add_self_loops, degree
 import numpy as np
 from scipy.spatial.transform import Rotation as R
@@ -105,6 +105,73 @@ class MoleculeNetWithPositions(nn.Module):
         if not self.as_classification_problem:
           x = utils.normalize_quaternions(x)
         return x
+
+class MoleculeGNN(nn.Module):
+    def __init__(self, input_dim, edge_dim, hidden_dim, num_classes, num_layers, dropout, 
+                 norm="batch", use_residual=True, use_layer_norm=True, use_edge_updates=True, 
+                 activation="relu"):
+        super(MoleculeGNN, self).__init__()
+        
+        self.num_layers = num_layers
+        self.use_residual = use_residual
+        self.use_layer_norm = use_layer_norm
+        self.use_edge_updates = use_edge_updates
+
+        self.convs = nn.ModuleList()
+        self.norms = nn.ModuleList()
+
+        # Input layer
+        self.convs.append(GATConv(input_dim, hidden_dim))
+        if self.use_layer_norm:
+            self.norms.append(nn.LayerNorm(hidden_dim))
+
+        # Hidden layers
+        for _ in range(num_layers - 1):
+            self.convs.append(GATConv(hidden_dim, hidden_dim))
+            if self.use_layer_norm:
+                self.norms.append(nn.LayerNorm(hidden_dim))
+
+        # Output layer
+        self.fc = nn.Linear(hidden_dim, num_classes)
+
+        # Dropout layer
+        self.dropout = dropout
+        
+        # Edge updates
+        self.edge_fc = nn.Linear(edge_dim, hidden_dim) if use_edge_updates else None
+
+        # Activation function
+        self.activation = getattr(F, activation) if activation in dir(F) else F.relu
+        
+    def forward(self, x, edge_index, edge_attr, batch):
+        residual = x.clone() if self.use_residual else None
+        for i in range(self.num_layers):
+            # Edge updates if enabled
+            if self.use_edge_updates:
+                edge_attr = self.edge_fc(edge_attr)
+            # Apply GCNConv layer
+            x = self.convs[i](x, edge_index,edge_attr)#, edge_attr)
+            x = self.activation(x)
+            
+            # Optional normalization
+            if self.use_layer_norm:
+                x = self.norms[i](x)
+                
+            # Residual connection
+            if self.use_residual:
+                x = x + residual
+                residual = x.clone()
+
+            # Dropout
+            x = F.dropout(x, p=self.dropout, training=self.training)
+
+        # Graph-level pooling (global mean pool)
+        x = global_mean_pool(x, batch)
+
+        # Output layer (classification/regression)
+        x = self.fc(x)
+        return x
+
 
 
 # Step 1: Define a custom Message Passing Layer with Rotation Equivariance
