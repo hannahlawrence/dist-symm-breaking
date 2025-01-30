@@ -204,7 +204,7 @@ for transformed_class_balance in transformed_class_balance_list:
         if len(point_clouds_1) > 0 and len(point_clouds_2) > 0:
             for kernel_name, kernel_func in kernels.items():
                 mmd = compute_mmd(point_clouds_1, point_clouds_2, kernel_func)
-                print(f'Batch {i+1}, {kernel_name}: {mmd}')
+                # print(f'Batch {i+1}, {kernel_name}: {mmd}')
                 mmd_results[kernel_name].append(mmd)
 
     for kernel_name, mmd_list in mmd_results.items():
