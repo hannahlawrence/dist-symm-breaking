@@ -21,7 +21,7 @@ import time
 
 import utils 
 import models
-from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP
+from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN
 from datasets import MetaDetectionDataset, MetaAugmentedDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
@@ -98,8 +98,7 @@ def get_dataset(dataset_cfg, dataset_dir):
     else:
         criterion = nn.MSELoss()
         aux_criteria = {}
-        # want: unnormalized L1 for qm9...but that is not a single number I suppose
-
+        # want: unnormalized L1 for qm9...but that is not a single number I suppose 
     return dataset, criterion, aux_criteria
 
 def get_train_test(dataset, dataset_cfg):

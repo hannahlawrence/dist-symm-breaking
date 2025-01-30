@@ -152,6 +152,10 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
         outputs = model(x.view(x.shape[0], -1))
+    elif 'GNN' in str(type(model)):
+        ### note data.z should probably be one hot encoded
+        data.x = torch.cat([data.x,data.pos], dim=1)
+        outputs = model(data.x,data.edge_index,data.edge_attr,data.batch)
     else:
         outputs = model(data)
     return outputs
