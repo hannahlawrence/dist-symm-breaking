@@ -183,7 +183,8 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29):
     Converts data to padded batch format with mask.
     """
     if dataset_type == "qm9":
-        node_feats = torch.cat((data.x, data.pos), 1) # new addition
+        # changing to just use atom types for now
+        node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
     elif dataset_type == "md17":
