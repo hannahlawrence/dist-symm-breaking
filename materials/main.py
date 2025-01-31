@@ -10,6 +10,8 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
+# OC20 dataset, note you need to install fairchem
+from fairchem.core.datasets import LmdbDataset
 from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
@@ -75,6 +77,12 @@ def get_dataset(dataset_cfg, dataset_dir):
         transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
         # canonicalize_operator = # TO FILL OUT (not as important)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    elif dset_name == 'oc20':
+        base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
+        ### TODO: fix this, implementation is currently hacky
+        #means, stds = utils.get_oc20_means_stds(base_dataset)
+        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
 
     if augment_args.do_augment:
         transform_list = []
