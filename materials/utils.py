@@ -189,25 +189,15 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29):
     elif dataset_type == "md17":
         # For this task, we just need the positions of the atoms
         pos = data.pos  # Positions of atoms (num_nodes, 3)
-        atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
-        num_classes = max(data.z)
-        # Convert atomic numbers to one-hot encoding
-        # Assuming the maximum number of atom types in the md17 dataset
-        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=num_classes).float()
-        # Node features are the concatenation of atom positions and atom type features
-        # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
-        node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
+        atom_types = data.z
+        node_features = torch.cat((atom_types[:,None],pos), 1)
         # Use `to_dense_batch` to group features by batch
         node_features, mask = to_dense_batch(node_features, batch=data.batch)
         return node_features, mask
     elif dataset_type == "oc20":
         pos = data.pos
-        atom_types = data.atomic_numbers-1
-        num_classes = 100
-        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=num_classes).float()
-        # Node features are the concatenation of atom positions and atom type features
-        # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
-        node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
+        atom_types = data.atomic_numbers
+        node_features = torch.cat((atom_types[:,None],pos), 1)
         # Use `to_dense_batch` to group features by batch
         node_features, mask = to_dense_batch(node_features, batch=data.batch)
         return node_features, mask
