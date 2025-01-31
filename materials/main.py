@@ -22,7 +22,7 @@ import time
 
 import utils 
 import models
-from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP
+from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN
 from datasets import MetaDetectionDataset, MetaAugmentedDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
@@ -33,6 +33,7 @@ import random
 import os
 import wandb
 from datetime import datetime
+import pandas as pd
 from ctypes import cdll
 libcudart = cdll.LoadLibrary('libcudart.so')
 
@@ -125,8 +126,14 @@ def get_train_test(dataset, dataset_cfg):
     if dataset_cfg.split_args.use_full_dataset:
         train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop) 
     else:
-        indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
-        train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop)
+        if dataset_cfg.split_args.use_predefined_splits == False:
+            indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
+            train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop)
+        else:
+            test_indices_df = pd.read_csv(dataset_cfg.split_args.test_indices, header=None)
+            test_indices = test_indices_df[0].tolist()
+            train_indices_df = pd.read_csv(dataset_cfg.split_args.train_indices, header=None)
+            train_indices = train_indices_df[0].tolist()
 
     train_set = torch.utils.data.Subset(dataset, train_indices)
     test_set = torch.utils.data.Subset(dataset, test_indices)
