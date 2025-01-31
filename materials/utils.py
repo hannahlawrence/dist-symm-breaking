@@ -98,8 +98,6 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
       rotation = R.from_quat(quaternion)
     else:
       rotation = R.from_matrix(quaternion)
-
-    #rotated_positions = rotation.apply(data.pos.cpu().numpy())  # Rotate atomic positions
     
     dev = data.pos.device
     rotation_matrix_torch = torch.tensor(rotation.as_matrix(), dtype=torch.float32, device=dev)
@@ -152,6 +150,25 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
     else:
         outputs = model(data)
     return outputs
+
+def normalize_outputs(arr, means, stds):
+    # arr is N by d
+    # means is 1 x d, stds is 1 x d
+
+    return (arr - means) / stds
+
+def unnormalize_outputs(arr, means, stds): 
+    # arr is N by d
+    # means is 1 x d, stds is 1 x d
+    return (arr * stds) + means
+
+def qm9_regression_mae(outputs, targets, means, stds):
+    means = means.to(outputs.device)
+    stds = stds.to(outputs.device)
+    unnorm_outputs = unnormalize_outputs(outputs, means, stds)
+    unnorm_targets = unnormalize_outputs(targets, means, stds)
+    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
+    return torch.mean(mae_per_batch, 0)
 
 def check_equivariance(train_loader, model):
 
@@ -263,8 +280,8 @@ def get_md17_means_stds(md17dataset):
     stds = md17dataset.data.energy.std(dim=0, keepdim=True)
     return means, stds
 
-def get_label_from_qm9_element(data, means, stds):
-    label = (data.y[0, 4:16] - means[0, 4:16]) / stds[0, 4:16]
+def get_label_from_qm9_element(data, means, stds): # 4:16
+    label = (data.y[0, :] - means[0, :]) / stds[0, :]
     return label
 
 def get_label_from_md17_element(data, means, stds):

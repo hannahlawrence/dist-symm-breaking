@@ -10,7 +10,8 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
-from torch_geometric.loader import DataLoader
+import torch_geometric
+#from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -32,6 +33,10 @@ import random
 import os
 import wandb
 from datetime import datetime
+from ctypes import cdll
+libcudart = cdll.LoadLibrary('libcudart.so')
+
+
 
 if torch.cuda.is_available():
     device = torch.device('cuda')
@@ -74,6 +79,9 @@ def get_dataset(dataset_cfg, dataset_dir):
         transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
         # canonicalize_operator = # TO FILL OUT (not as important)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    
+    if dataset_cfg.task == 'detect_transform':
+        label_operator = None
 
     if augment_args.do_augment:
         transform_list = []
@@ -84,10 +92,11 @@ def get_dataset(dataset_cfg, dataset_dir):
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
     else:
         processed_dataset = base_dataset 
+        # problem: augmented dataset has labels, otherwise it does not! 
 
     if dataset_cfg.task == 'detect_transform':
         transformed_class_balance = detection_args.transformed_class_balance 
-        dataset = MetaDetectionDataset(base_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+        dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
     else:
         dataset = processed_dataset
 
@@ -96,8 +105,16 @@ def get_dataset(dataset_cfg, dataset_dir):
         aux_criteria = {'accuracy': utils.classification_loss}
     else:
         criterion = nn.MSELoss()
-        aux_criteria = {}
+        if dset_name == 'qm9':
+            aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
         # want: unnormalized L1 for qm9...but that is not a single number I suppose
+            val = means[0]
+            formatted_means = ", ".join(f"{x:.2f}" for x in val)
+            val = stds[0]
+            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+            print('means', formatted_means)
+            print('stds', formatted_stds)
+
 
     return dataset, criterion, aux_criteria
 
@@ -126,14 +143,18 @@ def get_validation(train_set_full, dataset_cfg):
 
     return train_set, val_set
 
-def get_loaders(datasets, batch_size):
+def get_loaders(datasets, batch_size, num_workers, dataset_type):
+    if dataset_type == 'qm9' or dataset_type == 'md17':
+        dataloader_class = torch_geometric.loader.DataLoader
+    else:
+        dataloader_class = torch.utils.data.Dataloader
     dataloaders = {}
     for ky, dset in datasets.items():
         if ky == 'train':
             shuffle = True
         else:
             shuffle = False
-        dataloaders[ky] = DataLoader(dset, batch_size=batch_size, shuffle=shuffle)
+        dataloaders[ky] = dataloader_class(dset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers)
     return dataloaders
 
 def get_model(model_cfg):
@@ -147,10 +168,13 @@ def main(cfg):
     # Print the loaded configuration
     print("Configuration:\n", OmegaConf.to_yaml(cfg))
     
+    # start profiler
+    libcudart.cudaProfilerStart()
+
     if 'save_dir' in cfg:
         save_dir = f'{cfg.save_dir}'
     else:
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}'
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}'
     
     save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'
 
@@ -176,25 +200,19 @@ def main(cfg):
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
     dataset, criterion, aux_criteria = get_dataset(cfg.dataset, dataset_dir=dataset_dir)
-
     train_set_full, test_set = get_train_test(dataset, cfg.dataset)
+    train_set, val_set = get_validation(train_set_full, cfg.dataset)
+    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
+    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
     # get model
     model = get_model(cfg.model)
+    num_param = utils.count_parameters(model)
 
     # get optimizer
     optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
 
-    # TODO: add cross validation later!
-
-    # if cfg.dataset.split_args.validation_args.do_cross_validation:
-    #     # call training loop over all splits
-
-    # else:
-
-    train_set, val_set = get_validation(train_set_full, cfg.dataset)
-    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
-    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size)
+    
 
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
@@ -213,6 +231,7 @@ def main(cfg):
     os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
 
     results = {'train_results': train_results, 'config': cfg}
+    results['num_param'] = num_param
  
     # inside the directory: automatically save the relevant plots + train/val loss in a pickle file
     results_file = os.path.join(save_dir, 'results.pkl')
@@ -222,11 +241,11 @@ def main(cfg):
     # make plots to save
     utils.plot_results(train_results, aux_criteria=aux_criteria, save_prefix=os.path.join(save_dir, 'plot'))
 
-    # w and b logging? <-- last thing to add
     if cfg.training.use_wandb:
         wandb.finish()
 
-
+    # stop profiler
+    libcudart.cudaProfilerStop()
 
 if __name__ == "__main__":
     main()
