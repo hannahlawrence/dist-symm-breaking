@@ -143,10 +143,17 @@ def classification_loss(outputs, targets):
 def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
     if 'Transformer' in str(type(model)):
         x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
-        outputs = model(x, mask=mask)
+        if dataset_type=="md17":
+            outputs = model(x,mask=mask)
+        elif dataset_type=="qm9":
+            outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
         outputs = model(x.view(x.shape[0], -1))
+    elif 'GNN' in str(type(model)):
+        ### note data.z should probably be one hot encoded
+        data.x = torch.cat([data.x,data.pos], dim=1)
+        outputs = model(data.x,data.edge_index,data.edge_attr,data.batch)
     else:
         outputs = model(data)
     return outputs
@@ -203,11 +210,10 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29):
         # For this task, we just need the positions of the atoms
         pos = data.pos  # Positions of atoms (num_nodes, 3)
         atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
-
+        num_classes = max(data.z)
         # Convert atomic numbers to one-hot encoding
         # Assuming the maximum number of atom types in the md17 dataset
-        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=max_nodes).float()
-
+        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=num_classes).float()
         # Node features are the concatenation of atom positions and atom type features
         # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
         node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
@@ -232,7 +238,6 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     """
     Preprocess a qm9 sample to pad features and remove edge information.
     """
-    breakpoint()
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
     return padded_x
 
