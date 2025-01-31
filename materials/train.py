@@ -89,10 +89,21 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir
         if verbose and epoch % print_every == 0:
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
-                print(f" Train {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+                val = train_aux_criteria[ac_name][-1]
+                if type(val) == float:
+                    print(f" Train {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+                else:
+                    formatted_str = ", ".join(f"{x:.2f}" for x in val)
+                    print(f" Train {ac_name}: {formatted_str}", end="")
             print(f"\nValidation Loss: {epoch_val_loss:.2f}", end="")
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
-                print(f" Validation {ac_name}: {val_aux_criteria[ac_name][-1]:.2f}", end="")
+                val = val_aux_criteria[ac_name][-1]
+                if type(val) == float:
+                    print(f" Validation {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+                else:
+                    formatted_str = ", ".join(f"{x:.2f}" for x in val)
+                    print(f" Validation {ac_name}: {formatted_str}", end="")
+                #print(f" Validation {ac_name}: {val_aux_criteria[ac_name][-1]:.2f}", end="")
             current_time = time.time()
             elapsed_time = (current_time - start_time)/60.0
             print(f'\n Elapsed: {elapsed_time:.2f} min')
