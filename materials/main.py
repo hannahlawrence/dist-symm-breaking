@@ -105,8 +105,15 @@ def get_dataset(dataset_cfg, dataset_dir):
         aux_criteria = {'accuracy': utils.classification_loss}
     else:
         criterion = nn.MSELoss()
-        aux_criteria = {}
-        # want: unnormalized L1 for qm9...but that is not a single number I suppose 
+        if dset_name == 'qm9':
+            aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
+        # want: unnormalized L1 for qm9...but that is not a single number I suppose
+            val = means[0]
+            formatted_means = ", ".join(f"{x:.2f}" for x in val)
+            val = stds[0]
+            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+            print('means', formatted_means)
+            print('stds', formatted_stds)
     return dataset, criterion, aux_criteria
 
 def get_train_test(dataset, dataset_cfg):

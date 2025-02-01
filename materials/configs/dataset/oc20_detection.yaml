@@ -1,5 +1,5 @@
 defaults:
-  - split_args: 10000_ds_20_20_80_no_CV
+  - split_args: full_ds_20_20_80_no_CV.yaml
 
 name: "oc20" # or md17
 directory_name: "oc20"
