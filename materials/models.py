@@ -245,17 +245,23 @@ class EquivariantMPNN(nn.Module):
 
 # non-rotation-equivariant transformer (so just permutations)
 # Transformer Model
+
 class TransformerModel(nn.Module):
-    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes=29,use_pos_embedding = True):
+    def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, num_inputs_without_pos = 1, max_nodes=29,use_all_encoding =False):
         super().__init__()
         self.max_nodes = max_nodes
-        self.use_pos_embedding = use_pos_embedding
+        self.use_all_encoding = use_all_encoding
+        self.num_inputs_without_pos = num_inputs_without_pos
         # Embedding layers for nodes
-        self.node_embedding = nn.Linear(num_node_features, hidden_dim)
-        if self.use_pos_embedding:
-            self.positional_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
+        # Categorical
+        self.node_embedding = nn.Embedding(num_node_features, hidden_dim) # this is the number of atom types + other categorical data
+        # For atomic positions
+        self.pos_embedding = nn.Linear(3, hidden_dim)
 
-        # Transformer encoder
+        # additional encoding, not really sure what this is doing atm
+        if self.use_all_encoding:
+            self.all_encoding = nn.Parameter(torch.zeros(max_nodes, hidden_dim))
+
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=hidden_dim, 
             nhead=num_heads, 
@@ -277,10 +283,13 @@ class TransformerModel(nn.Module):
         """
 
         # Embed nodes
-        if self.use_pos_embedding:
-            x = self.node_embedding(x) + self.positional_encoding[:x.size(1)]
+        # Note this currently assumes only atom types are passed in
+        categorical_feats = x[:,:,0].long()
+        pos_feats = x[:,:,self.num_inputs_without_pos:] 
+        if self.use_all_encoding:
+            x = self.node_embedding(categorical_feats) + self.pos_embedding(pos_feats) + self.all_encoding[:x.size(1)]
         else:
-            x = self.node_embedding(x)
+            x = self.node_embedding(categorical_feats) + self.pos_embedding(pos_feats)
 
         # Apply transformer
         out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
@@ -290,7 +299,7 @@ class TransformerModel(nn.Module):
 
         # Output prediction
         return self.output_layer(pooled)
-    
+
 class TransformerForMD17Rotation(torch.nn.Module):
     def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
         super(TransformerForMD17Rotation, self).__init__()

@@ -141,13 +141,10 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None):
     if 'Transformer' in str(type(model)):
-        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
-        if dataset_type=="md17":
-            outputs = model(x,mask=mask)
-        elif 'qm9' in dataset_type:
-            outputs = model(x, mask=mask)
+        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol) # x is just node features, nothing edgy
+        outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
         outputs = model(x.view(x.shape[0], -1))
@@ -198,28 +195,58 @@ def check_equivariance(train_loader, model):
         if counter > 10:
             break
 
+def normalize_outputs(arr, means, stds):
+    # arr is N by d
+    # means is 1 x d, stds is 1 x d
+
+    return (arr - means) / stds
+
+def unnormalize_outputs(arr, means, stds): 
+    # arr is N by d
+    # means is 1 x d, stds is 1 x d
+    return (arr * stds) + means
+
+def qm9_regression_mae(outputs, targets, means, stds):
+    means = means.to(outputs.device)[:,7:8]
+    stds = stds.to(outputs.device)[:,7:8]
+    unnorm_outputs = unnormalize_outputs(outputs, means, stds)
+    unnorm_targets = unnormalize_outputs(targets, means, stds)
+    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
+    return torch.mean(mae_per_batch, 0)
 # Data Preparation
-def preprocess(data, dataset_type = "qm9", max_nodes=29):
+def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
     Converts data to padded batch format with mask.
     """
-    if 'qm9' in dataset_type:
-        node_feats = torch.cat((data.x, data.pos), 1) # new addition
+    if dataset_type == "qm9":
+        # changing to just use atom types for now
+        node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
     elif dataset_type == "md17":
         # For this task, we just need the positions of the atoms
         pos = data.pos  # Positions of atoms (num_nodes, 3)
-        atom_types = data.z-1  # Atomic numbers of the atoms (num_nodes, 1)
-        num_classes = max(data.z)
-        # Convert atomic numbers to one-hot encoding
-        # Assuming the maximum number of atom types in the md17 dataset
-        atom_types_one_hot = torch.nn.functional.one_hot(atom_types.long(), num_classes=num_classes).float()
-        # Node features are the concatenation of atom positions and atom type features
-        # Concatenate positions and one-hot atomic types [num_nodes, 3 + max_nodes]
-        node_features = torch.cat((pos, atom_types_one_hot), dim=-1)
+        atom_types = data.z
+        node_features = torch.cat((atom_types[:,None],pos), 1)
         # Use `to_dense_batch` to group features by batch
         node_features, mask = to_dense_batch(node_features, batch=data.batch)
+        return node_features, mask
+    elif dataset_type == "oc20":
+        # filter for catalyst/part of substrate, only applied to oc20
+        if filter_mol != 'None':
+            pos = data.pos[torch.where(data.tags==filter_mol)]
+            atom_types = data.atomic_numbers[torch.where(data.tags==filter_mol)]
+            batch = data.batch[torch.where(data.tags==filter_mol)]
+        else:
+            pos = data.pos
+            atom_types = data.atomic_numbers
+            batch = data.batch
+        #pos = data.pos
+        #atom_types = data.atomic_numbers
+        #batch = data.batch
+        node_features = torch.cat((atom_types[:,None],pos), 1)
+        # Use `to_dense_batch` to group features by batch
+        node_features, mask = to_dense_batch(node_features, batch=batch)
         return node_features, mask
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
@@ -292,12 +319,21 @@ def get_md17_means_stds(md17dataset):
     stds = md17dataset.data.energy.std(dim=0, keepdim=True)
     return means, stds
 
+def get_oc20_means_stds(oc20dataset):
+    means = oc20dataset.energy.mean(dim=0, keepdim=True)
+    stds = oc20dataset.energy.std(dim=0, keepdim=True)
+    return means, stds
+
 def get_label_from_qm9_element(data, means, stds): # 4:16
     label = (data.y[0, :] - means[0, :]) / stds[0, :]
     return label
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
+    return label
+
+def get_label_from_oc20_element(data, idx):
+    label = data[idx].energy
     return label
 
 def memoized_rotation(data, idx, fixed_quaternions):

@@ -10,6 +10,8 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
+# OC20 dataset, note you need to install fairchem
+from fairchem.core.datasets import LmdbDataset
 import torch_geometric
 #from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
@@ -80,7 +82,7 @@ def get_fixed_quaternions():
 def get_transform_operator(dataset_cfg):
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or dset_name == 'md17':
+    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
@@ -111,6 +113,12 @@ def get_dataset(cfg, dataset_dir):
 
         # canonicalize_operator = # TO FILL OUT (not as important)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    
+    elif dset_name == 'oc20':
+        base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
+        ### TODO: fix this, implementation is currently hacky
+        #means, stds = utils.get_oc20_means_stds(base_dataset)
+        label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
     
     if dataset_cfg.task == 'detect_transform':
         label_operator = None
@@ -235,7 +243,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
     return train_set, val_set, test_set
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20':
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader
@@ -342,7 +350,7 @@ def main(cfg):
     print_every=cfg.training.print_every, 
     verbose=cfg.training.verbose,
     use_wandb=cfg.training.use_wandb,
-    dataset_type=cfg.dataset.name,
+    dataset_cfg=cfg.dataset,
     save_dir=checkpoint_dir)
 
     # make a symbolic link
