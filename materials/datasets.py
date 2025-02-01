@@ -12,6 +12,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
+import utils
 from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
 import random
@@ -49,6 +50,17 @@ class RotatedQM9Dataset(QM9):
           label = rotated_data.quaternion
 
         return rotated_data
+
+class LocalQM9Dataset(QM9):
+    def __init__(self, root):
+        super().__init__(root)
+
+    def __getitem__(self, idx):
+        data = super().__getitem__(idx) 
+        num_nodes = data.x.shape[0]
+        node_idx = int(torch.randint(num_nodes, (1,)))
+        sub_data = utils.get_neighborhood_data(data, node_idx)
+        return sub_data
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """
@@ -125,14 +137,21 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
 
             # pick out which indices will be transformed
             transformed_inds = random.sample(range(dataset_size), int(transformed_class_balance*dataset_size))
+            self.transformed_inds.append(transformed_inds)
+
             transformed_mask = torch.zeros(dataset_size).bool()
             transformed_mask[transformed_inds] = True
             self.transformed_masks.append(transformed_mask)
-            self.transformed_inds.append(transformed_inds)
+
             untransformed_inds = torch.where(torch.logical_not(transformed_mask))[0]
             self.untransformed_inds.append(untransformed_inds)
 
         self.label_operator = label_operator
+
+    def turn_off_transforms(self, indices):
+        for i, tm in enumerate(self.transformed_masks):
+            tm[indices] = False
+            self.transformed_masks[i] = tm
 
     def __len__(self):
         return len(self.base_dataset)

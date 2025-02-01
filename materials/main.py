@@ -12,7 +12,8 @@ import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
 # OC20 dataset, note you need to install fairchem
 from fairchem.core.datasets import LmdbDataset
-from torch_geometric.loader import DataLoader
+import torch_geometric
+#from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -24,7 +25,7 @@ import time
 import utils 
 import models
 from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN
-from datasets import MetaDetectionDataset, MetaAugmentedDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -35,6 +36,8 @@ import os
 import wandb
 from datetime import datetime
 import pandas as pd
+from ctypes import cdll
+libcudart = cdll.LoadLibrary('libcudart.so')
 
 if torch.cuda.is_available():
     device = torch.device('cuda')
@@ -55,26 +58,38 @@ def get_fixed_quaternions():
             pickle.dump(fixed_quaternions, f)   
     return fixed_quaternions
 
-def get_dataset(dataset_cfg, dataset_dir):
+def get_transform_operator(dataset_cfg):
+    fixed_quaternions = get_fixed_quaternions() 
+    dset_name = dataset_cfg.name 
+    if 'qm9' in dset_name or dset_name == 'md17':
+        if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
+            transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
+        else:
+            transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+    return transform_operator
+
+def get_dataset(cfg, dataset_dir):
+    dataset_cfg = cfg.dataset
     dset_name = dataset_cfg.name 
     dset_task = dataset_cfg.task
     detection_args = dataset_cfg.detection_args
     augment_args = dataset_cfg.augment_args
 
-    fixed_quaternions = get_fixed_quaternions() 
+    transform_operator = get_transform_operator(dataset_cfg)
 
-    if dset_name == 'qm9':
-        base_dataset = QM9(root=dataset_dir)
+    if 'qm9' in dset_name: # == 'qm9':
+        if dset_name == 'qm9':
+            base_dataset = QM9(root=dataset_dir)
+        else:
+            base_dataset = LocalQM9Dataset(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
-
-        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+        
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
         label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
         means, stds = utils.get_md17_means_stds(base_dataset)
 
-        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
         # canonicalize_operator = # TO FILL OUT (not as important)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
     elif dset_name == 'oc20':
@@ -83,6 +98,16 @@ def get_dataset(dataset_cfg, dataset_dir):
         #means, stds = utils.get_oc20_means_stds(base_dataset)
         transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
+    
+    if dataset_cfg.task == 'detect_transform':
+        label_operator = None
+
+    # get indices
+    full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
+    absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
+
+    absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
+    # turn off base_dataset transforms as needed
 
     if augment_args.do_augment:
         transform_list = []
@@ -91,12 +116,20 @@ def get_dataset(dataset_cfg, dataset_dir):
         if augment_args.transform > 0:
             transform_list.append((transform_operator, augment_args.transform))
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
+
+        if not(augment_args.train):
+            processed_dataset.turn_off_transforms(absolute_inds['train'])
+        if not(augment_args.val):
+            processed_dataset.turn_off_transforms(absolute_inds['val'])
+        if not(augment_args.test):
+            processed_dataset.turn_off_transforms(absolute_inds['test'])
     else:
         processed_dataset = base_dataset 
+        # problem: augmented dataset has labels, otherwise it does not! 
 
     if dataset_cfg.task == 'detect_transform':
         transformed_class_balance = detection_args.transformed_class_balance 
-        dataset = MetaDetectionDataset(base_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+        dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
     else:
         dataset = processed_dataset
 
@@ -105,7 +138,7 @@ def get_dataset(dataset_cfg, dataset_dir):
         aux_criteria = {'accuracy': utils.classification_loss}
     else:
         criterion = nn.MSELoss()
-        if dset_name == 'qm9':
+        if 'qm9' in dset_name:
             aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
         # want: unnormalized L1 for qm9...but that is not a single number I suppose
             val = means[0]
@@ -114,47 +147,72 @@ def get_dataset(dataset_cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
-    return dataset, criterion, aux_criteria
 
-def get_train_test(dataset, dataset_cfg):
+    return dataset, criterion, aux_criteria, absolute_inds
+
+def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
     # should I make a meta dataset class? helpful for MNIST and future datasets too
 
-    dataset_len = len(dataset)
+    #dataset_len = len(dataset)
     if dataset_cfg.split_args.use_full_dataset:
-        train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop) 
+        train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop, random_state=random_state) 
     else:
-        if dataset_cfg.split_args.use_predefined_splits == False:
-            indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
-            train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop)
-        else:
+        # @elyssa, switching this ordering for backwards compatability with split args config not having use_predefined_splits field?
+        if "use_predefined_splits" in dataset_cfg.split_args and dataset_cfg.split_args.use_predefined_splits:
             test_indices_df = pd.read_csv(dataset_cfg.split_args.test_indices, header=None)
             test_indices = test_indices_df[0].tolist()
             train_indices_df = pd.read_csv(dataset_cfg.split_args.train_indices, header=None)
             train_indices = train_indices_df[0].tolist()
+        else:
+            random.seed(random_state)
+            indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
+            train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop, random_state=random_state)
 
-    train_set = torch.utils.data.Subset(dataset, train_indices)
-    test_set = torch.utils.data.Subset(dataset, test_indices)
+    # train_set = torch.utils.data.Subset(dataset, train_indices)
+    # test_set = torch.utils.data.Subset(dataset, test_indices)
 
-    return train_set, test_set
+    return train_indices, test_indices
 
-def get_validation(train_set_full, dataset_cfg):
-    train_size = len(train_set_full)
+def get_validation_inds(train_size, full_train_indices, dataset_cfg, random_state=0):
+    #train_size = len(train_set_full)
 
-    train_indices, val_indices = train_test_split(range(train_size), test_size=dataset_cfg.split_args.validation_args.val_prop)
+    train_indices, val_indices = train_test_split(range(train_size), test_size=dataset_cfg.split_args.validation_args.val_prop, random_state=random_state)
 
-    train_set = torch.utils.data.Subset(train_set_full, train_indices)
-    val_set = torch.utils.data.Subset(train_set_full, val_indices)
+    # train_set = torch.utils.data.Subset(train_set_full, train_indices)
+    # val_set = torch.utils.data.Subset(train_set_full, val_indices)
 
-    return train_set, val_set
+    absolute_train_indices = [full_train_indices[i] for i in train_indices]
+    absolute_val_indices = [full_train_indices[i] for i in val_indices]
 
-def get_loaders(datasets, batch_size):
+    return absolute_train_indices, absolute_val_indices
+
+def get_datasets_from_inds(absolute_inds, dataset):
+    train_set = torch.utils.data.Subset(dataset, absolute_inds['train'])
+    val_set = torch.utils.data.Subset(dataset, absolute_inds['val'])
+    test_set = torch.utils.data.Subset(dataset, absolute_inds['test'])
+    return train_set, val_set, test_set
+
+# def get_datasets_from_inds(train_indices_full, train_indices, val_indices, test_indices, dataset, dataset_cfg):
+#     # train_indices and val_indices are
+
+#     train_set_full = torch.utils.data.Subset(dataset, train_indices_full)
+#     test_set = torch.utils.data.Subset(dataset, test_indices)
+
+#     train_set = torch.utils.data.Subset(train_set_full, train_indices)
+#     val_set = torch.utils.data.Subset(train_set_full, val_indices)
+
+def get_loaders(datasets, batch_size, num_workers, dataset_type):
+    if 'qm9' in dataset_type or dataset_type == 'md17':
+        dataloader_class = torch_geometric.loader.DataLoader
+    else:
+        dataloader_class = torch.utils.data.DataLoader
     dataloaders = {}
     for ky, dset in datasets.items():
         if ky == 'train':
             shuffle = True
         else:
             shuffle = False
-        dataloaders[ky] = DataLoader(dset, batch_size=batch_size, shuffle=shuffle)
+        dataloaders[ky] = dataloader_class(dset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers)
     return dataloaders
 
 def get_model(model_cfg):
@@ -168,12 +226,17 @@ def main(cfg):
     # Print the loaded configuration
     print("Configuration:\n", OmegaConf.to_yaml(cfg))
     
+    # start profiler
+    libcudart.cudaProfilerStart()
+
     if 'save_dir' in cfg:
         save_dir = f'{cfg.save_dir}'
     else:
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}'
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
     
     save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'
+
+    print(f'Saving at {save_dir}')
 
     checkpoint_dir = os.path.join(data_dir, os.path.join('checkpoints', save_dir)) # save the model somewhere with a lot of storage, then will make a symbolic link
     os.makedirs(checkpoint_dir, exist_ok=True)
@@ -196,26 +259,23 @@ def main(cfg):
 
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
-    dataset, criterion, aux_criteria = get_dataset(cfg.dataset, dataset_dir=dataset_dir)
+    dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+    
+    # make subsets
+    train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
 
-    train_set_full, test_set = get_train_test(dataset, cfg.dataset)
+    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
+    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+    torch.manual_seed(cfg.training.training_seed)
 
     # get model
     model = get_model(cfg.model)
+    num_param = utils.count_parameters(model)
+    print(f'Number of parameters in model: {num_param}')
 
     # get optimizer
     optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
-
-    # TODO: add cross validation later!
-
-    # if cfg.dataset.split_args.validation_args.do_cross_validation:
-    #     # call training loop over all splits
-
-    # else:
-
-    train_set, val_set = get_validation(train_set_full, cfg.dataset)
-    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
-    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size)
 
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
@@ -234,6 +294,7 @@ def main(cfg):
     os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
 
     results = {'train_results': train_results, 'config': cfg}
+    results['num_param'] = num_param
  
     # inside the directory: automatically save the relevant plots + train/val loss in a pickle file
     results_file = os.path.join(save_dir, 'results.pkl')
@@ -243,11 +304,11 @@ def main(cfg):
     # make plots to save
     utils.plot_results(train_results, aux_criteria=aux_criteria, save_prefix=os.path.join(save_dir, 'plot'))
 
-    # w and b logging? <-- last thing to add
     if cfg.training.use_wandb:
         wandb.finish()
 
-
+    # stop profiler
+    libcudart.cudaProfilerStop()
 
 if __name__ == "__main__":
     main()
