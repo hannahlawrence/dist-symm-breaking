@@ -28,13 +28,13 @@ import wandb
 # Set random seed for reproducibility
 # torch.manual_seed(42)
     
-def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
+def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
     start_time = time.time()
     train_losses, val_losses, test_losses = [], [], []
     train_aux_criteria, val_aux_criteria, test_aux_criteria = new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]) # dictionaries of empty lists
-    
+    dataset_type = dataset
     num_train_batch = len(dataloaders['train'])
     for epoch in range(num_epochs):
 
