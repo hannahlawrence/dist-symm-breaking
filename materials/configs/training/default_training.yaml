@@ -6,5 +6,5 @@ num_workers: 16
 print_every: 1
 verbose: True
 use_wandb: True
-split_seed: 0 # for determining train/val/test split
-training_seed: 0 # for randomness from training
+split_seed: None # for determining train/val/test split
+training_seed: None # for randomness from training
