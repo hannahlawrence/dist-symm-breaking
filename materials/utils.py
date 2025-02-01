@@ -141,9 +141,9 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
-def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
+def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None):
     if 'Transformer' in str(type(model)):
-        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
+        x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol) # x is just node features, nothing edgy
         outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
@@ -323,7 +323,7 @@ def get_oc20_means_stds(oc20dataset):
     return means, stds
 
 def get_label_from_qm9_element(data, means, stds): # 4:16
-    label = (data.y[0, 7:8] - means[0, 7:8]) / stds[0, 7:8]
+    label = (data.y[0, :] - means[0, :]) / stds[0, :]
     return label
 
 def get_label_from_md17_element(data, means, stds):

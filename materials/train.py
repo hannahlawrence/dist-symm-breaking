@@ -31,10 +31,12 @@ import wandb
 def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
+
     start_time = time.time()
     train_losses, val_losses, test_losses = [], [], []
     train_aux_criteria, val_aux_criteria, test_aux_criteria = new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]) # dictionaries of empty lists
-    dataset_type = dataset
+    dataset_type = dataset_cfg.name
+    filter_mol = dataset_cfg.filter_mol
     num_train_batch = len(dataloaders['train'])
     for epoch in range(num_epochs):
 
@@ -46,7 +48,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             data, expected = data.to(device), expected.to(device)
             optimizer.zero_grad()
 
-            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type,filter_mol=filter_mol)
             loss = criterion(outputs, expected) 
 
             loss.backward()
@@ -58,8 +60,9 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     running_aux_criteria[ac_name] += aux_loss_value
 
         # Evaluate model
-        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
-        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_type=dataset_type, device=device, verbose=verbose)
+        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+
+        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
 
         # Convert to epoch-level metrics
         epoch_train_loss = running_loss / num_train_batch
@@ -126,10 +129,11 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     
     return results
 
-def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_type, device=torch.device('cpu'), verbose=True):
+def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, device=torch.device('cpu'), verbose=True):
     # validation
     model.eval()
-    
+    dataset_type = dataset_cfg.name
+    filter_mol = dataset_cfg.filter_mol 
     val_loss = 0.0
     epoch_val_criteria = new_empty_dict(aux_criteria, value=0) 
     num_val_batch = len(val_loader)
@@ -137,7 +141,7 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_type, dev
         for batch in val_loader:
             data, expected = batch
             data, expected = data.to(device), expected.to(device)
-            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type)
+            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type, filter_mol=filter_mol)
 
             for ac_name, aux_criterion in aux_criteria.items():
                 epoch_val_criteria[ac_name] += aux_criterion(outputs, expected)
