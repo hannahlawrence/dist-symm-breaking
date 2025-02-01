@@ -61,7 +61,7 @@ def get_fixed_quaternions():
 def get_transform_operator(dataset_cfg):
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or dset_name == 'md17':
+    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
@@ -92,11 +92,11 @@ def get_dataset(cfg, dataset_dir):
 
         # canonicalize_operator = # TO FILL OUT (not as important)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    
     elif dset_name == 'oc20':
         base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
         ### TODO: fix this, implementation is currently hacky
         #means, stds = utils.get_oc20_means_stds(base_dataset)
-        transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
     
     if dataset_cfg.task == 'detect_transform':
@@ -287,7 +287,7 @@ def main(cfg):
     print_every=cfg.training.print_every, 
     verbose=cfg.training.verbose,
     use_wandb=cfg.training.use_wandb,
-    dataset_type=cfg.dataset.name,
+    dataset_cfg=cfg.dataset,
     save_dir=checkpoint_dir)
 
     # make a symbolic link

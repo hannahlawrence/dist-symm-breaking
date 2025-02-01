@@ -5,6 +5,7 @@ name: "local_qm9" # or md17
 directory_name: "qm9"
 task: "detect_transform" # "regression"
 randomized_transform: False
+filter_mol: None
 detection_args:
   transformed_class_balance: 0.5
 augment_args:
