@@ -214,7 +214,7 @@ def qm9_regression_mae(outputs, targets, means, stds):
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
 # Data Preparation
-def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = None):
+def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
     Converts data to padded batch format with mask.
     """
@@ -233,7 +233,7 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = None):
         return node_features, mask
     elif dataset_type == "oc20":
         # filter for catalyst/part of substrate, only applied to oc20
-        if filter_mol is not None:
+        if filter_mol != 'None':
             pos = data.pos[torch.where(data.tags==filter_mol)]
             atom_types = data.atomic_numbers[torch.where(data.tags==filter_mol)]
             batch = data.batch[torch.where(data.tags==filter_mol)]
