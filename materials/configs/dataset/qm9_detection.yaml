@@ -5,6 +5,7 @@ name: "qm9" # or md17
 directory_name: "qm9"
 task: "detect_transform" # "regression"
 randomized_transform: True
+filter_mol: None
 detection_args:
   transformed_class_balance: 0.5
 augment_args:
@@ -16,5 +17,5 @@ augment_args:
   test: False
 num_classes: 2 #12 2 # used for the model; changes depending on task! 
 num_inputs: 14 # may be used for the model 
-num_inputs_without_pos: 11 # may be used for the model 
+num_inputs_without_pos: 1 #11 # may be used for the model 
 max_nodes: 29
