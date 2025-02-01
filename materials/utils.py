@@ -253,9 +253,11 @@ def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     plt.figure()
     try:
         for ky, val in dct.items():
-            val = torch.tensor(val)
-            plt.plot(val.cpu(), label=ky)
+            if type(val) == list and type(val[0]) == torch.Tensor:
+                val = [elt.cpu()[7] for elt in val]
+            plt.plot(val, label=ky)
     except Exception as e:
+        print(val)
         print('plotting failed', e)
     plt.xlabel(xlabel)
     plt.ylabel(ylabel)

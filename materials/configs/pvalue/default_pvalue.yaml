@@ -1,0 +1,9 @@
+compute_pvalue: False # if False, just compute a single value of the distance
+method: "classifier" # "MMD_chamfer"
+calibration_args:
+  sample_size: 1024
+  num_samples: 4
+distance_args:
+  sample_size: 1024
+  num_samples: 4
+

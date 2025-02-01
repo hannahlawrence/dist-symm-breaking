@@ -35,6 +35,27 @@ import wandb
 from datetime import datetime
 import pandas as pd
 from ctypes import cdll
+
+def set_seed(seed=42):
+    # PyTorch
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+
+    # Python's built-in random module
+    random.seed(seed)
+
+    # NumPy
+    np.random.seed(seed)
+
+    # CuDNN for deterministic behavior (optional)
+    # torch.backends.cudnn.deterministic = True
+    # torch.backends.cudnn.benchmark = False
+
+# Set the seed at the beginning of your code
+set_seed(42) 
+
 libcudart = cdll.LoadLibrary('libcudart.so')
 
 if torch.cuda.is_available():
@@ -109,11 +130,14 @@ def get_dataset(cfg, dataset_dir):
             transform_list.append((transform_operator, augment_args.transform))
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
 
-        if not(augment_args.train):
+        if not augment_args.train:
+            print('Turning off train augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['train'])
-        if not(augment_args.val):
+        if not augment_args.val:
+            print('Turning off val augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['val'])
-        if not(augment_args.test):
+        if not augment_args.test:
+            print('Turning off test augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['test'])
     else:
         processed_dataset = base_dataset 
@@ -142,8 +166,34 @@ def get_dataset(cfg, dataset_dir):
 
     return dataset, criterion, aux_criteria, absolute_inds
 
+def check_splits(train_indices, val_indices, test_indices):
+    train_set = set(train_indices)
+    val_set = set(val_indices)
+    test_set = set(test_indices)
+
+    # Check for overlaps
+    train_val_overlap = train_set & val_set
+    train_test_overlap = train_set & test_set
+    val_test_overlap = val_set & test_set
+
+    if train_val_overlap or train_test_overlap or val_test_overlap:
+        print("❌ Overlap detected between splits!")
+        if train_val_overlap:
+            print(f"Overlap between train and val: {train_val_overlap}")
+        if train_test_overlap:
+            print(f"Overlap between train and test: {train_test_overlap}")
+        if val_test_overlap:
+            print(f"Overlap between val and test: {val_test_overlap}")
+        return False
+
+    # Check total length
+    total_length = len(train_indices) + len(val_indices) + len(test_indices)
+    print(f'Total length: {total_length}')
+
+    print("✅ Splits are valid: No overlaps and correct total size.")
+    return True
+
 def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
-    # should I make a meta dataset class? helpful for MNIST and future datasets too
 
     #dataset_len = len(dataset)
     if dataset_cfg.split_args.use_full_dataset:
@@ -184,15 +234,6 @@ def get_datasets_from_inds(absolute_inds, dataset):
     test_set = torch.utils.data.Subset(dataset, absolute_inds['test'])
     return train_set, val_set, test_set
 
-# def get_datasets_from_inds(train_indices_full, train_indices, val_indices, test_indices, dataset, dataset_cfg):
-#     # train_indices and val_indices are
-
-#     train_set_full = torch.utils.data.Subset(dataset, train_indices_full)
-#     test_set = torch.utils.data.Subset(dataset, test_indices)
-
-#     train_set = torch.utils.data.Subset(train_set_full, train_indices)
-#     val_set = torch.utils.data.Subset(train_set_full, val_indices)
-
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
     if 'qm9' in dataset_type or dataset_type == 'md17':
         dataloader_class = torch_geometric.loader.DataLoader
@@ -213,11 +254,32 @@ def get_model(model_cfg):
     model = model_class(**model_cfg.model_args)
     return model.to(device)
 
+def compute_p_value(dataloaders, distance_func, cfg):
+    # make sure dataloaders are set for random augmentation!
+    
+    # WAIT we need a dataloader that is just augmentations, I guess can make that one separately? hrm 
+
+    # distance_func takes as input two batches and outputs a distance
+    pval_args = cfg.compute_pvalue
+
+    # gather calibration data
+    # iter0, iter1 = iter(dataloaders['train'], dataloaders['train'])
+    # for sample_ind in range(pval_args.calibration_args.num_samples):
+    #     batch0 = 
+
+    # return none
+
+
+
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg):
     # Print the loaded configuration
     print("Configuration:\n", OmegaConf.to_yaml(cfg))
+
+    #torch.manual_seed(cfg.training.training_seed) # moved up - is THIS the difference??
     
+    # if compute_pvalue: 
+
     # start profiler
     libcudart.cudaProfilerStart()
 
@@ -252,14 +314,15 @@ def main(cfg):
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
     dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+
+    print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
     
     # make subsets
     train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
 
     datasets = {'train': train_set, 'val': val_set, 'test': test_set}
-    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
-    torch.manual_seed(cfg.training.training_seed)
+    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
     # get model
     model = get_model(cfg.model)
