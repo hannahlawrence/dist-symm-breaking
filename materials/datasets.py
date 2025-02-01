@@ -75,7 +75,7 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
 
     """
     # transform_operator can do the precomputed rotation stuff
-    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5):
+    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5, rotate_everything=False):
         super().__init__()
 
         self.base_dataset = base_dataset
@@ -94,13 +94,18 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
         self.untransformed_inds = torch.where(torch.logical_not(transformed_mask))[0]
         self.transformed_mask = transformed_mask
 
+        self.rotate_everything = rotate_everything
+
     def __len__(self):
         return len(self.base_dataset)
+
+    def set_to_rotate_everything(self):
+        self.rotate_everything = True
 
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
 
-        if self.transformed_mask[idx]:
+        if self.transformed_mask[idx] or self.rotate_everything:
             data = self.transform_operator(data, idx)
             label = 1
         else:
