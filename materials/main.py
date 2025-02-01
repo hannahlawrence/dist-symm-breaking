@@ -202,7 +202,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
 #     val_set = torch.utils.data.Subset(train_set_full, val_indices)
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20':
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader
