@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
+from torch.utils.data import Subset
 
 import utils 
 import models
@@ -262,42 +263,125 @@ def get_model(model_cfg):
     model = model_class(**model_cfg.model_args)
     return model.to(device)
 
-def compute_p_value(dataloaders, distance_func, cfg):
-    # make sure dataloaders are set for random augmentation!
+def compute_p_value(datasets, cfg, save_dir):
+    # datasets have 'train', 'val', 'test'
     
     # WAIT we need a dataloader that is just augmentations, I guess can make that one separately? hrm 
 
     # distance_func takes as input two batches and outputs a distance
-    pval_args = cfg.compute_pvalue
 
-    # gather calibration data
-    # iter0, iter1 = iter(dataloaders['train'], dataloaders['train'])
-    # for sample_ind in range(pval_args.calibration_args.num_samples):
-    #     batch0 = 
+    if pval_method != 'classifier':
+        distance_func = get_distance_func(cfg)
 
-    # return none
+    pval_args = cfg.pvalue
+    pval_method = cfg.pvalue.method
 
+    train_dataset_size = len(datasets['train'])
+    test_dataset_size = len(datasets['test'])
 
+    # ------- COMPUTING CALIBRATION DISTANCE -------
 
-@hydra.main(version_base=None, config_path="configs", config_name="config")
-def main(cfg):
-    # Print the loaded configuration
-    print("Configuration:\n", OmegaConf.to_yaml(cfg))
+    # set all loaders so that they rotate everything!
+    datasets['train'].set_rotate_everything(True)
+    datasets['val'].set_rotate_everything(True) # ????
+    datasets['test'].set_rotate_everything(True)
 
-    #torch.manual_seed(cfg.training.training_seed) # moved up - is THIS the difference??
+    breakpoint() # to check that value is set correctly
+
+    calibration_dists = []
+    calibration_sample_size = pval_args.calibration_args.sample_size
+    train_sample_size = int(pval_args.calibration_args.train_ratio * calibration_sample_size)
+    test_sample_size = calibration_sample_size - train_sample_size
+    for sample_ind in range(pval_args.calibration_args.num_samples):
+
+        train_inds = random.sample(range(train_dataset_size), train_sample_size)
+        test_inds = random.sample(range(test_dataset_size), test_sample_size)
+
+        train_set_for_calib = Subset(datasets['train'], train_inds)
+        test_set_for_calib = Subset(datasets['test'], test_inds) 
+
+        if pval_method == 'classifier':
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+            save_dir = os.path.join(save_dir, f'actual_dist_{sample_ind}')
+
+            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=save_dir, criterion=None, aux_criteria=None)
+
+            dist = results['train_results']['best_test_accuracy']
+        else:
+            # make dataloaders, can adjust as needed
+
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+            baseline_dists = []
+            for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
+                # DO WE WANT TO COMBINE AND SHUFFLE THESE BATCHES? 
+                # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
+                # could also just do train_batch twice, but not a fair comparison
+
+                batch_dist = distance_func(train_batch, test_batch) 
+                baseline_dists.append(batch_dist)
+            dist = torch.mean(baseline_dists)
+
+        calibration_dists.append(dist)
+
+    # ------- COMPUTING ACTUAL DISTANCE -------
+
+    # put dataloaders back to only rotating some things
+    datasets['train'].set_rotate_everything(False)
+    datasets['val'].set_rotate_everything(False) 
+    datasets['test'].set_rotate_everything(False)
+
+    actual_dists = []
+    sample_size = pval_args.distance_args.sample_size
+    train_sample_size = int(pval_args.distance_args.train_ratio * sample_size)
+    test_sample_size = sample_size - train_sample_size
+    for sample_ind in range(pval_args.distance_args.num_samples):
+
+        train_inds = random.sample(range(train_dataset_size), train_sample_size)
+        test_inds = random.sample(range(test_dataset_size), test_sample_size)
+
+        train_set_for_calib = Subset(datasets['train'], train_inds)
+        test_set_for_calib = Subset(datasets['test'], test_inds)
+
+        if pval_method == 'classifier':
+
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.distance_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+            save_dir = os.path.join(save_dir, f'actual_dist_{sample_ind}')
+
+            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=save_dir, criterion=None, aux_criteria=None)
+
+            dist = results['train_results']['best_test_accuracy']
+        else:
+            # make dataloaders, can adjust as needed
+
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+            baseline_dists = []
+            for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
+                # DO WE WANT TO COMBINE AND SHUFFLE THESE BATCHES? 
+                # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
+                # could also just do train_batch twice, but not a fair comparison
+
+                batch_dist = distance_func(batch0, batch1) # distance func needs to do the processing perhaps - make yet another wrapper I guess 
+                baseline_dists.append(batch_dist)
+
+            dist = torch.mean(baseline_dists)
+
+        actual_dists.append(dist)
+
+    # ------- COMPUTING THE P-VALUE -------
+    avg_actual_dist = torch.mean(torch.tensor(actual_dists))
+    diffs = (avg_actual_dist - torch.tensor(calibration_dists))
+    dist_is_smaller = torch.where(diffs > 0)[0]
+    p_value = (1 + torch.sum(dist_is_smaller.float())) / (1 + len(calibration_dists))
+
+    return p_value, actual_dists, calibration_dists
+
+def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_criteria=None):
     
-    # if compute_pvalue: 
-
-    # start profiler
-    libcudart.cudaProfilerStart()
-
-    if 'save_dir' in cfg:
-        save_dir = f'{cfg.save_dir}'
-    else:
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
-    
-    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'
-
+    os.makedirs(save_dir, exist_ok=True)
     print(f'Saving at {save_dir}')
 
     checkpoint_dir = os.path.join(data_dir, os.path.join('checkpoints', save_dir)) # save the model somewhere with a lot of storage, then will make a symbolic link
@@ -316,21 +400,6 @@ def main(cfg):
         tags=[cfg.dataset.name, cfg.dataset.task],
         group=cfg.dataset.name,
         config=primitive_cfg)
-
-    # save random quaternions to a file or load if exists already
-
-    if data_dir not in cfg.dataset:
-        dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
-    dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
-
-    print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
-    
-    # make subsets
-    train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
-
-    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
-
-    dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
     # get model
     model = get_model(cfg.model)
@@ -370,8 +439,60 @@ def main(cfg):
     if cfg.training.use_wandb:
         wandb.finish()
 
+    return results, results_file
+
+@hydra.main(version_base=None, config_path="configs", config_name="config")
+def main(cfg):
+    # Print the loaded configuration
+    print("Configuration:\n", OmegaConf.to_yaml(cfg))
+
+    # start profiler
+    libcudart.cudaProfilerStart()
+
+    if 'save_dir' in cfg:
+        save_dir = f'{cfg.save_dir}'
+    else:
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+    
+    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'    
+
+    compute_pvalue = cfg.pvalue.compute_pvalue
+
+    if compute_pvalue: 
+        p_value, actual_dists, calibration_dists = compute_p_value(datasets, cfg, save_dir=save_dir)
+
+        print(f'p-value: {p_value}')
+        print('     actual dists', actual_dists)
+        print('     calibration dists', calibration_dists)
+
+        # save p_value results in save_dir
+        p_value_res = {'p_value': p_value, 'actual_dists': actual_dists, 'calibration_dists': calibration_dists}
+        filename = os.path.join(save_dir, 'pvalue.pkl')
+        with open(filename, 'wb') as f:
+            pickle.dump(p_value_res, f)
+
+    else:
+        # make dataloaders
+
+        if data_dir not in cfg.dataset:
+            dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
+        dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+
+        print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
+        
+        # make subsets
+        train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
+
+        datasets = {'train': train_set, 'val': val_set, 'test': test_set}
+
+        dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+
+        basic_model_functionality(dataloaders, cfg, save_dir, criterion=criterion, aux_criteria=aux_criteria)
+
     # stop profiler
     libcudart.cudaProfilerStop()
 
 if __name__ == "__main__":
     main()
+
+

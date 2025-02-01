@@ -99,8 +99,8 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
     def __len__(self):
         return len(self.base_dataset)
 
-    def set_to_rotate_everything(self):
-        self.rotate_everything = True
+    def set_rotate_everything(self, value):
+        self.rotate_everything = value
 
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
