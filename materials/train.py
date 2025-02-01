@@ -91,7 +91,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
                 val = train_aux_criteria[ac_name][-1]
                 if type(val) == float:
-                    print(f" Train {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+                    print(f" Train {ac_name}: {val:.2f}", end="")
                 else:
                     formatted_str = ", ".join(f"{x:.2f}" for x in val)
                     print(f" Train {ac_name}: {formatted_str}", end="")
@@ -99,7 +99,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_type, save_dir
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
                 val = val_aux_criteria[ac_name][-1]
                 if type(val) == float:
-                    print(f" Validation {ac_name}: {train_aux_criteria[ac_name][-1]:.2f}", end="")
+                    print(f" Validation {ac_name}: {val:.2f}", end="")
                 else:
                     formatted_str = ", ".join(f"{x:.2f}" for x in val)
                     print(f" Validation {ac_name}: {formatted_str}", end="")

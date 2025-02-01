@@ -10,13 +10,14 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
-from torch_geometric.utils import to_dense_batch
+from torch_geometric.utils import to_dense_batch, subgraph
 import py3Dmol
 from rdkit import Chem
 import torch_geometric
 import torch_geometric.datasets
 import matplotlib.pyplot as plt
 from datetime import datetime
+import copy
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -145,7 +146,7 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29):
         x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes) # x is just node features, nothing edgy
         if dataset_type=="md17":
             outputs = model(x,mask=mask)
-        elif dataset_type=="qm9":
+        elif 'qm9' in dataset_type:
             outputs = model(x, mask=mask)
     elif 'MLP' in str(type(model)):
         x = preprocess_data_for_MLP(data)
@@ -202,7 +203,7 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29):
     """
     Converts data to padded batch format with mask.
     """
-    if dataset_type == "qm9":
+    if 'qm9' in dataset_type:
         node_feats = torch.cat((data.x, data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
@@ -250,8 +251,12 @@ def new_empty_dict(existing_dict, value=[]):
 
 def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     plt.figure()
-    for ky, val in dct.items():
-        plt.plot(val, label=ky)
+    try:
+        for ky, val in dct.items():
+            val = torch.tensor(val)
+            plt.plot(val.cpu(), label=ky)
+    except Exception as e:
+        print('plotting failed', e)
     plt.xlabel(xlabel)
     plt.ylabel(ylabel)
     plt.legend()
@@ -296,3 +301,122 @@ def get_label_from_md17_element(data, means, stds):
 def memoized_rotation(data, idx, fixed_quaternions):
     new_data = rotate_molecule(data, fixed_quaternions[idx])
     return new_data
+
+def randomized_rotation(data, idx, fixed_quaternions):
+    total = len(fixed_quaternions)
+    id_use = int(torch.randint(total, (1,)))
+    new_data = rotate_molecule(data, fixed_quaternions[id_use])
+    return new_data
+
+def center_coords(coords):
+    center = torch.sum(coords, 0) / 3
+    centered_coords = coords - center.view(1,3)
+    return centered_coords
+
+def compute_PCA(coords, center=True):
+    # n x 3
+    if center:
+        coords = center_coords(coords)
+    XXT = torch.matmul(coords.permute(1,0), coords)
+    U,S,V = torch.svd(XXT)
+    return U, S, V
+
+def is_planar(coords, cutoff=1e-3):
+    U, S, V = compute_PCA(coords)
+    if torch.min(S) < cutoff:
+        return True, S
+    else:
+        return False, S
+
+def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
+    """
+    Convert a PyTorch Geometric graph to an RDKit molecule using only atom types
+    and positions (no edge/bond information).
+
+    Args:
+        data: A PyTorch Geometric Data object containing:
+            - species: Node features tensor where each row represents an atom type
+            - pos: Node position coordinates (N x 3 tensor)
+
+    Returns:
+        mol: RDKit Molecule object
+    """
+    # Create empty editable mol object
+    mol = Chem.RWMol()
+
+    # Add atoms
+    atomic_numbers = data["z"]
+    atom_idxs = []
+    for atomic_num in atomic_numbers:
+        atom = Chem.Atom(int(atomic_num))
+        idx = mol.AddAtom(atom)
+        atom_idxs.append(idx)
+
+    # Convert to non-editable molecule
+    mol = mol.GetMol()
+
+    # Create a conformer to store 3D positions
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    for i, position in enumerate(data["pos"]):
+        x, y, z = position.tolist()
+        conf.SetAtomPosition(i, (float(x), float(y), float(z)))
+
+    mol.AddConformer(conf)
+
+    # add bonds as edges?
+    mol = Chem.RWMol(mol)
+    num_edges = int(data.edge_index.shape[1])
+    for e in range(num_edges):
+        a, b = data.edge_index[0,e], data.edge_index[1,e]
+        if a<b:
+            mol.AddBond(atom_idxs[a], atom_idxs[b], Chem.BondType.SINGLE)
+
+    
+    return mol
+
+def visualize_qm9_data(data):
+    mol = to_rdkit_molecule(data)
+    view = py3Dmol.view(
+        data=Chem.MolToMolBlock(mol),  # Convert the RDKit molecule for py3Dmol
+        style={"stick": {}, "sphere": {"scale": 0.3}}
+    )
+    view.zoomTo()
+    view.show()
+
+def get_neighborhood_data(data, node_idx, verbose=False):    
+    
+    # Extract the local subgraph
+    mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
+    neighbor_nodes = data.edge_index[:, mask].unique()
+    neighbor_nodes_bool = torch.zeros(data.x.shape[0]).bool()
+    neighbor_nodes_bool[neighbor_nodes] = True
+    
+    # Get the subgraph of neighbors
+    sub_edge_index, node_map = subgraph(neighbor_nodes, data.edge_index, relabel_nodes=True)
+    
+    # -----------------------------
+    # Step 2: Extract Node and Edge Features
+    # -----------------------------
+    # Subselect node features
+    sub_x = data.x[neighbor_nodes]  # Keep only the relevant nodes' features
+    
+    # Subselect edge features based on the new subgraph
+    edge_mask = mask.nonzero().squeeze()  # Indices of edges in the original graph
+    sub_edge_attr = data.edge_attr[edge_mask] if data.edge_attr is not None else None
+    
+    # -----------------------------
+    # Step 3: Create New Data Object
+    # -----------------------------
+    sub_data = copy.deepcopy(data)
+    sub_data.x = sub_x
+    sub_data.edge_index = sub_edge_index
+    sub_data.edge_attr = sub_edge_attr
+    sub_data.pos = data.pos[neighbor_nodes, :]
+    sub_data.z = data.z[neighbor_nodes]
+    # Data(x=sub_x, edge_index=sub_edge_index, edge_attr=sub_edge_attr, pos=, z=, y=data.y)
+    
+    if verbose:
+        print("Neighbors:", neighbor_nodes.tolist())
+        print("Subgraph Edges:\n", sub_edge_index)
+
+    return sub_data
