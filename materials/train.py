@@ -24,6 +24,7 @@ from utils import new_empty_dict
 from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 import os
 import wandb
+from collections import defaultdict
 
 # Set random seed for reproducibility
 # torch.manual_seed(42)
@@ -60,16 +61,24 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     running_aux_criteria[ac_name] += aux_loss_value
 
         # Evaluate model
-        epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+                    
+        if 'val' in dataloaders.keys():
+            epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+            val_losses.append(epoch_val_loss)
+        else:
+            epoch_val_loss, epoch_val_criteria = 0, defaultdict(lambda: [0])
 
-        epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+        if 'test' in dataloaders.keys():
+            epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+            test_losses.append(epoch_test_loss)
+        else:
+            epoch_test_loss, epoch_test_criteria = None, None
+            
 
         # Convert to epoch-level metrics
         epoch_train_loss = running_loss / num_train_batch
         train_losses.append(epoch_train_loss)
-        val_losses.append(epoch_val_loss)
-        test_losses.append(epoch_test_loss)
-
+    
         if use_wandb:
             wandb.log({"epoch": epoch, "train_loss": epoch_train_loss})
             wandb.log({"epoch": epoch, "val_loss": epoch_val_loss})
@@ -96,23 +105,38 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 else:
                     formatted_str = ", ".join(f"{x:.2f}" for x in val)
                     print(f" Train {ac_name}: {formatted_str}", end="")
-            print(f"\nValidation Loss: {epoch_val_loss:.2f}", end="")
-            for i, (ac_name, _) in enumerate(aux_criteria.items()):
-                val = val_aux_criteria[ac_name][-1]
-                if type(val) == float:
-                    print(f" Validation {ac_name}: {val:.2f}", end="")
-                else:
-                    formatted_str = ", ".join(f"{x:.2f}" for x in val)
-                    print(f" Validation {ac_name}: {formatted_str}", end="")
-                #print(f" Validation {ac_name}: {val_aux_criteria[ac_name][-1]:.2f}", end="")
-            current_time = time.time()
-            elapsed_time = (current_time - start_time)/60.0
-            print(f'\n Elapsed: {elapsed_time:.2f} min')
+            if 'val' in dataloaders.keys():
+                print(f"\nValidation Loss: {epoch_val_loss:.2f}", end="")
+                for i, (ac_name, _) in enumerate(aux_criteria.items()):
+                    val = val_aux_criteria[ac_name][-1]
+                    if type(val) == float:
+                        print(f" Validation {ac_name}: {val:.2f}", end="")
+                    else:
+                        formatted_str = ", ".join(f"{x:.2f}" for x in val)
+                        print(f" Validation {ac_name}: {formatted_str}", end="")
+            
+            if 'test' in dataloaders.keys():
+                print(f"\Test Loss: {epoch_test_loss:.2f}", end="")
+                for i, (ac_name, _) in enumerate(aux_criteria.items()):
+                    val = test_aux_criteria[ac_name][-1]
+                    if type(val) == float:
+                        print(f" Test {ac_name}: {val:.2f}", end="")
+                    else:
+                        formatted_str = ", ".join(f"{x:.2f}" for x in val)
+                        print(f" Test {ac_name}: {formatted_str}", end="")
+                current_time = time.time()
+                elapsed_time = (current_time - start_time)/60.0
+                print(f'\n Elapsed: {elapsed_time:.2f} min')
 
     results = {'train_losses': train_losses, 'val_losses': val_losses, 'test_losses': test_losses}
-    lowest_val_loss_ind = int(torch.argmin(torch.tensor(val_losses)))
+
+    if 'val' in dataloaders.keys():
+        lowest_val_loss_ind = int(torch.argmin(torch.tensor(val_losses)))
+    else:
+        lowest_val_loss_ind = -1
     results['lowest_val_loss_ind'] = lowest_val_loss_ind 
     results['best_test_loss'] = test_losses[lowest_val_loss_ind]
+    
     for ac_name, _ in aux_criteria.items():
         results[f'train_{ac_name}'] = train_aux_criteria[ac_name]
         results[f'val_{ac_name}'] = val_aux_criteria[ac_name]

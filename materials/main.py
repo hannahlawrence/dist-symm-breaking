@@ -11,9 +11,7 @@ import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
 # OC20 dataset, note you need to install fairchem
-from fairchem.core.datasets import LmdbDataset
 import torch_geometric
-#from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -116,6 +114,7 @@ def get_dataset(cfg, dataset_dir):
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
     
     elif dset_name == 'oc20':
+        from fairchem.core.datasets import LmdbDataset
         base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
         ### TODO: fix this, implementation is currently hacky
         #means, stds = utils.get_oc20_means_stds(base_dataset)
@@ -263,18 +262,66 @@ def get_model(model_cfg):
     model = model_class(**model_cfg.model_args)
     return model.to(device)
 
-def compute_p_value(datasets, cfg, save_dir):
+def get_distance_func(cfg, separate_by_label=True):
+    # distance_func takes as input two batches and outputs a distance
+    # it can optionally shuffle the two batches
+    # or it can sift out the different labels and make them into two different ones?
+
+    pval_method = cfg.pvalue.method
+    from baselines import chamfer_kernel, compute_mmd
+    if pval_method == 'mmd_chamfer':
+        def dist_func(batch0, batch1):
+            list0 = batch0[0].to_data_list()
+            list1 = batch1[0].to_data_list()
+
+            all_data = list0 + list1
+            all_labels = torch.cat((batch0[1], batch1[1]))
+
+            total_len = len(list0) + len(list1)
+
+            if separate_by_label:
+                compare0inds = torch.where(all_labels == 0)[0]
+                compare1inds = torch.where(all_labels == 1)[0]
+            else:
+                randperm = random.sample(range(total_len), total_len)
+                compare0inds = randperm[0:(total_len // 2)]
+                compare1inds = randperm[(total_len // 2):]
+            
+            compare0inds = torch.tensor(compare0inds)
+            compare1inds = torch.tensor(compare1inds)
+            
+            compare0 = [all_data[i].pos for i in compare0inds]
+            compare1 = [all_data[i].pos for i in compare1inds]
+            
+            # total = 0
+            # for pc1, pc2 in zip(compare0, compare1):
+            #     breakpoint()
+
+            #     # need to fix this
+            #     total += compute_mmd(pc1.pos, pc2.pos, chamfer_kernel)
+            # total /= len(batch0[0])
+
+            total = compute_mmd(compare0, compare1, chamfer_kernel)
+            return total
+
+    return dist_func
+
+def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     # datasets have 'train', 'val', 'test'
+    # datasets are assumed to be Subset objects, for MetaDetectionDataset objects!!!!
+
+    # criterion and aux_criteria are not used for baseline methods
     
     # WAIT we need a dataloader that is just augmentations, I guess can make that one separately? hrm 
 
     # distance_func takes as input two batches and outputs a distance
 
-    if pval_method != 'classifier':
-        distance_func = get_distance_func(cfg)
-
     pval_args = cfg.pvalue
     pval_method = cfg.pvalue.method
+
+    if pval_method != 'classifier':
+        distance_func_for_calibration = get_distance_func(cfg, separate_by_label=False)
+        distance_func_for_actual = get_distance_func(cfg, separate_by_label=True)
 
     train_dataset_size = len(datasets['train'])
     test_dataset_size = len(datasets['test'])
@@ -282,11 +329,9 @@ def compute_p_value(datasets, cfg, save_dir):
     # ------- COMPUTING CALIBRATION DISTANCE -------
 
     # set all loaders so that they rotate everything!
-    datasets['train'].set_rotate_everything(True)
-    datasets['val'].set_rotate_everything(True) # ????
-    datasets['test'].set_rotate_everything(True)
-
-    breakpoint() # to check that value is set correctly
+    datasets['train'].dataset.set_rotate_everything(True)
+    datasets['val'].dataset.set_rotate_everything(True) # ????
+    datasets['test'].dataset.set_rotate_everything(True)
 
     calibration_dists = []
     calibration_sample_size = pval_args.calibration_args.sample_size
@@ -301,11 +346,9 @@ def compute_p_value(datasets, cfg, save_dir):
         test_set_for_calib = Subset(datasets['test'], test_inds) 
 
         if pval_method == 'classifier':
-            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
-            save_dir = os.path.join(save_dir, f'actual_dist_{sample_ind}')
-
-            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=save_dir, criterion=None, aux_criteria=None)
+            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=os.path.join(save_dir, f'calibration_dist_{sample_ind}'), criterion=criterion, aux_criteria=aux_criteria)
 
             dist = results['train_results']['best_test_accuracy']
         else:
@@ -319,18 +362,19 @@ def compute_p_value(datasets, cfg, save_dir):
                 # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
                 # could also just do train_batch twice, but not a fair comparison
 
-                batch_dist = distance_func(train_batch, test_batch) 
+                batch_dist = distance_func_for_calibration(train_batch, test_batch) 
                 baseline_dists.append(batch_dist)
             dist = torch.mean(baseline_dists)
+        print(f'Run {sample_ind} of calibration had distance {dist}')
 
         calibration_dists.append(dist)
 
     # ------- COMPUTING ACTUAL DISTANCE -------
 
     # put dataloaders back to only rotating some things
-    datasets['train'].set_rotate_everything(False)
-    datasets['val'].set_rotate_everything(False) 
-    datasets['test'].set_rotate_everything(False)
+    datasets['train'].dataset.set_rotate_everything(False)
+    datasets['val'].dataset.set_rotate_everything(False) 
+    datasets['test'].dataset.set_rotate_everything(False)
 
     actual_dists = []
     sample_size = pval_args.distance_args.sample_size
@@ -350,7 +394,7 @@ def compute_p_value(datasets, cfg, save_dir):
 
             save_dir = os.path.join(save_dir, f'actual_dist_{sample_ind}')
 
-            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=save_dir, criterion=None, aux_criteria=None)
+            results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=os.path.join(save_dir, f'actual_dist_{sample_ind}'), criterion=criterion, aux_criteria=aux_criteria)
 
             dist = results['train_results']['best_test_accuracy']
         else:
@@ -364,7 +408,7 @@ def compute_p_value(datasets, cfg, save_dir):
                 # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
                 # could also just do train_batch twice, but not a fair comparison
 
-                batch_dist = distance_func(batch0, batch1) # distance func needs to do the processing perhaps - make yet another wrapper I guess 
+                batch_dist = distance_func_for_actual(train_batch, test_batch) # distance func needs to do the processing perhaps - make yet another wrapper I guess 
                 baseline_dists.append(batch_dist)
 
             dist = torch.mean(baseline_dists)
@@ -374,22 +418,19 @@ def compute_p_value(datasets, cfg, save_dir):
     # ------- COMPUTING THE P-VALUE -------
     avg_actual_dist = torch.mean(torch.tensor(actual_dists))
     diffs = (avg_actual_dist - torch.tensor(calibration_dists))
-    dist_is_smaller = torch.where(diffs > 0)[0]
+    dist_is_smaller = torch.where(diffs < 0)[0]
     p_value = (1 + torch.sum(dist_is_smaller.float())) / (1 + len(calibration_dists))
 
     return p_value, actual_dists, calibration_dists
 
 def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_criteria=None):
-    
-    os.makedirs(save_dir, exist_ok=True)
-    print(f'Saving at {save_dir}')
 
     checkpoint_dir = os.path.join(data_dir, os.path.join('checkpoints', save_dir)) # save the model somewhere with a lot of storage, then will make a symbolic link
     os.makedirs(checkpoint_dir, exist_ok=True)
 
     # make a new directory 
-    save_dir = os.path.join('results', save_dir)
     os.makedirs(save_dir, exist_ok=True)
+    print(f'Saving at {save_dir}')
 
     if cfg.training.use_wandb:
         primitive_cfg = omegaconf.OmegaConf.to_container(
@@ -454,12 +495,24 @@ def main(cfg):
     else:
         save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
     
-    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}'    
+    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}' 
+    save_dir = os.path.join('results', save_dir)   
+
+    if data_dir not in cfg.dataset:
+        dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
+    dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+
+    print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
+    
+    # make subsets
+    train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
+
+    datasets = {'train': train_set, 'val': val_set, 'test': test_set}
 
     compute_pvalue = cfg.pvalue.compute_pvalue
 
     if compute_pvalue: 
-        p_value, actual_dists, calibration_dists = compute_p_value(datasets, cfg, save_dir=save_dir)
+        p_value, actual_dists, calibration_dists = compute_p_value(datasets, cfg, save_dir=save_dir, criterion=criterion, aux_criteria=aux_criteria)
 
         print(f'p-value: {p_value}')
         print('     actual dists', actual_dists)
@@ -474,16 +527,7 @@ def main(cfg):
     else:
         # make dataloaders
 
-        if data_dir not in cfg.dataset:
-            dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
-        dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
-
-        print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
         
-        # make subsets
-        train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
-
-        datasets = {'train': train_set, 'val': val_set, 'test': test_set}
 
         dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
