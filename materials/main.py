@@ -332,7 +332,6 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     datasets['train'].dataset.set_rotate_everything(True)
     datasets['val'].dataset.set_rotate_everything(True) # ????
     datasets['test'].dataset.set_rotate_everything(True)
-
     calibration_dists = []
     calibration_sample_size = pval_args.calibration_args.sample_size
     train_sample_size = int(pval_args.calibration_args.train_ratio * calibration_sample_size)
@@ -390,9 +389,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
 
         if pval_method == 'classifier':
 
-            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.distance_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
-
-            save_dir = os.path.join(save_dir, f'actual_dist_{sample_ind}')
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
             results, results_file = basic_model_functionality(dataloaders=dataloaders, cfg=cfg, save_dir=os.path.join(save_dir, f'actual_dist_{sample_ind}'), criterion=criterion, aux_criteria=aux_criteria)
 
