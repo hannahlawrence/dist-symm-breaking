@@ -105,10 +105,12 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
 
-        if self.transformed_mask[idx] or self.rotate_everything:
+        if self.transformed_mask[idx]:
             data = self.transform_operator(data, idx)
             label = 1
         else:
+            if self.rotate_everything:
+                data = self.transform_operator(data, idx)
             label = 0
 
         return data, label
