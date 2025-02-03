@@ -14,15 +14,38 @@ molecules=(
     "revised azobenzene"
 )
 
-# Path to your Python script
-script_name="run_md17_rotation.py"
+splits=(
+    "01"
+    "02"
+    "03"
+    "04"
+    "05"
+)
 
+transformed_balance=(
+    0.0
+    0.25
+    0.5
+    0.75
+    1.0
+)
+
+# Path to your Python script
+script_name="main.py"
+save_base_dir="md17_results"
 # Iterate over each molecule name
+# Iterate over each molecule, split, and transformed_balance value
 for molecule in "${molecules[@]}"; do
-    echo "Running script for molecule: $molecule"
-    python $script_name --dataset "$molecule"
-    echo "Finished processing molecule: $molecule"
-    echo "--------------------------------------"
+    for split in "${splits[@]}"; do
+        for balance in "${transformed_balance[@]}"; do
+            save_dir="$save_base_dir/${molecule// /_}/split_$split/balance_$balance"
+            echo "Running script for molecule: $molecule, split: $split, balance: $balance"
+            python $script_name dataset=md17_detection training.use_wandb=False ++dataset.mol_name="'$molecule'" ++dataset.split_args.train_indices="configs/dataset/md17_splits/index_train_$split.csv" ++dataset.split_args.test_indices="configs/dataset/md17_splits/index_test_$split.csv" ++dataset.augment_args.transform=$balance ++save_dir=$save_dir ++training.epochs=50
+            echo "Finished processing molecule: $molecule, split: $split, balance: $balance"
+            echo "-------------------------------------------------------------"
+        done
+    done
 done
 
+echo "All molecules, splits, and transformed balances have been processed."
 echo "All molecules have been processed."
