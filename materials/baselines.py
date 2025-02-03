@@ -100,7 +100,7 @@ def hausdorff_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
     return torch.exp(-hausdorff_dist / (2 * sigma * sigma))
 
 
-def stupid_kernel(x,y, mask_x, mask_y):
+def stupid_kernel(x,y, mask_x=None, mask_y=None):
     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
 
     if mask_x is not None and mask_y is not None:
