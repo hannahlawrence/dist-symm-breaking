@@ -492,7 +492,8 @@ def main(cfg):
     else:
         save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
     
-    save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}' 
+    if os.path.exists(save_dir):
+        save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}' 
     save_dir = os.path.join('results', save_dir)   
 
     if data_dir not in cfg.dataset:
