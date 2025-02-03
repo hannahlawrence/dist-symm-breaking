@@ -100,28 +100,48 @@ def hausdorff_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
     return torch.exp(-hausdorff_dist / (2 * sigma * sigma))
 
 
-
-def stupid_kernel(A,B):
+def stupid_kernel(x,y, mask_x, mask_y):
     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
 
-    # A is N x 3 point cloud
-    # B is M x 3 point cloud
+    # A is B x N x 3 point cloud
+    # B is B x M x 3 point cloud
+    if mask_x is not None and mask_y is not None:
+        # print(x.shape, y.shape, mask_x.shape, mask_y.shape)
+        mean_x = torch.sum(x, dim=-2) / torch.sum(mask_x, dim=-1).unsqueeze(-1)
+        mean_y = torch.sum(y, dim=-2) / torch.sum(mask_y, dim=-1).unsqueeze(-1)
+        if len(x.shape) == 3:
+            cov_x = torch.einsum('bnd,bme->bde', x, x) / torch.sum(mask_x, dim=-1).unsqueeze(-1).unsqueeze(-1)
+            cov_y = torch.einsum('bnd,bme->bde', y, y) / torch.sum(mask_y, dim=-1).unsqueeze(-1).unsqueeze(-1)
+        else:
+            cov_x = torch.einsum('ijnd,ijme->ijde', x, x) / torch.sum(mask_x, dim=-1).unsqueeze(-1).unsqueeze(-1)
+            cov_y = torch.einsum('ijnd,ijme->ijde', y, y) / torch.sum(mask_y, dim=-1).unsqueeze(-1).unsqueeze(-1)
+    else:
+        mean_x, mean_y = torch.mean(x, dim=-2), torch.mean(y, dim=-2) # B x 3
+        if len(x.shape) == 3:
+            cov_x = torch.einsum('bnd,bme->bde', x, x) / x.shape[1] # B x 3 x 3
+            cov_y = torch.einsum('bnd,bme->bde', y, y) / y.shape[1] # B x 3 x 3
+        else:
+            cov_x = torch.einsum('ijnd,ijme->ijde', x, x) / x.shape[2] 
+            cov_y = torch.einsum('ijnd,ijme->ijde', y, y) / y.shape[2]
+    # print(mean_x.shape, cov_x.shape)
+    # print(mean_y.shape, cov_y.shape)
 
-    meanA, meanB = torch.mean(A, 0), torch.mean(B, 0)
-    covA = torch.einsum('nd,me->de', A, A) / len(A)
-    covB = torch.einsum('nd,me->de', B, B) / len(B)
-
-    embeddingA = torch.cat((meanA, covA.view(-1)))
-    embeddingB = torch.cat((meanB, covB.view(-1)))
+    if len(x.shape) == 3:
+        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0], -1)), dim=-1) # B x 12
+        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0], -1)), dim=-1) # B x 12
+    else:
+        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0],x.shape[1], -1)), dim=-1) # B x 12
+        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0],y.shape[1], -1)), dim=-1) # B x 12
 
     # return torch.sum(embeddingA * embeddingB)
-    dist = torch.norm(embeddingA - embeddingB)
-    kernel_val = torch.exp(-1 * (dist**2) / 1000)
+    dist = torch.norm(embedding_x - embedding_y, dim=-1)
+    #print(dist.shape)
+    kernel_val = torch.exp(-1 * (dist**2) / 1000) # B
     return kernel_val
 
     # arbitrary distance between dumb descriptors!
-    mn = torch.norm(meanA - meanB)
-    cv = torch.norm(covA-covB, p='fro')
+    mn = torch.norm(mean_x - mean_y)
+    cv = torch.norm(cov_x-cov_y, p='fro')
 
     # print(f'mn {mn} cv {cv}')
     dist = torch.exp((mn**2 + cv**2) / 10000)
@@ -130,6 +150,35 @@ def stupid_kernel(A,B):
         breakpoint()
 
     return dist
+# def stupid_kernel(A,B):
+#     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
+
+#     # A is N x 3 point cloud
+#     # B is M x 3 point cloud
+
+#     meanA, meanB = torch.mean(A, 0), torch.mean(B, 0)
+#     covA = torch.einsum('nd,me->de', A, A) / len(A)
+#     covB = torch.einsum('nd,me->de', B, B) / len(B)
+
+#     embeddingA = torch.cat((meanA, covA.view(-1)))
+#     embeddingB = torch.cat((meanB, covB.view(-1)))
+
+#     # return torch.sum(embeddingA * embeddingB)
+#     dist = torch.norm(embeddingA - embeddingB)
+#     kernel_val = torch.exp(-1 * (dist**2) / 1000)
+#     return kernel_val
+
+#     # arbitrary distance between dumb descriptors!
+#     mn = torch.norm(meanA - meanB)
+#     cv = torch.norm(covA-covB, p='fro')
+
+#     # print(f'mn {mn} cv {cv}')
+#     dist = torch.exp((mn**2 + cv**2) / 10000)
+
+#     if dist < 0:
+#         breakpoint()
+
+#     return dist
 
 
 # def hausdorff_distance(A, B):
