@@ -21,52 +21,85 @@ from scipy.spatial.distance import directed_hausdorff
 #     # pc size variable, len(x) and len(y) can be diff
 
 
-def compute_mmd(x, y, kernel_func):
-    """
-    Args:
-        x: shape [n_samples_1, n_points, 3]
-        y: shape [n_samples_2, n_points, 3] 
-        kernel_func: kernel function
-    """
-    n_x = len(x) 
-    n_y = len(y) 
-    
-    
-    xx_sum_tri = 0.0
-    for i in range(n_x):
-        for j in range(i+1, n_x):  
-            xx_sum_tri += kernel_func(x[i], x[j])
+# For QM9, use mask_x and mask_y to mask the invalid padding points
+# For MD17, no mask is used
+def compute_mmd(x, y,mask_x=None, mask_y=None, kernel_func=None):
+    # x, y shape: [batch_size, n_points, 3] only position
+    # mask_x, mask_y shape: [batch_size, n_points]
+    n_x, n_y = len(x), len(y)
+
+    # If input is list, turn it into tensor
+    # x = torch.stack(x, dim=0)
+    # y = torch.stack(y, dim=0)
+
+    xx_indices = torch.triu_indices(n_x, n_x, offset=1).to(torch.long)
+    if mask_x is not None:
+        xx_distances = kernel_func(x[xx_indices[0]], x[xx_indices[1]], mask_x[xx_indices[0]], mask_x[xx_indices[1]])  # [n_x*(n_x-1)/2]
+        xx_diag = kernel_func(x, x, mask_x, mask_x)  # [n_x]
+    else:
+        xx_distances = kernel_func(x[xx_indices[0]], x[xx_indices[1]])  # [n_x*(n_x-1)/2]
+        xx_diag = kernel_func(x, x)  # [n_x]
     
 
-    xx_sum_diag = 0.0
-    for i in range(n_x):
-        xx_sum_diag += kernel_func(x[i], x[i])
-    
-    xx_mean = (xx_sum_tri * 2 + xx_sum_diag) / (n_x * n_x)
+    xx_mean = (xx_distances.sum() * 2 + xx_diag.sum()) / (n_x * n_x)
 
+    yy_indices = torch.triu_indices(n_y, n_y, offset=1).to(torch.long)
+    if mask_y is not None:
+        yy_distances = kernel_func(y[yy_indices[0]], y[yy_indices[1]], mask_y[yy_indices[0]], mask_y[yy_indices[1]])  
+        yy_diag = kernel_func(y, y, mask_y, mask_y)  
+    else:
+        yy_distances = kernel_func(y[yy_indices[0]], y[yy_indices[1]])  
+        yy_diag = kernel_func(y, y)  
+    
+    yy_mean = (yy_distances.sum() * 2 + yy_diag.sum()) / (n_y * n_y)
 
-    yy_sum_tri = 0.0
-    for i in range(n_y):
-        for j in range(i+1, n_y):
-            yy_sum_tri += kernel_func(y[i], y[j])
-    
-    yy_sum_diag = 0.0
-    for i in range(n_y):
-        yy_sum_diag += kernel_func(y[i], y[i])
-    
-    yy_mean = (yy_sum_tri * 2 + yy_sum_diag) / (n_y * n_y)
-    
-   
-    xy_sum = 0.0
-    for i in range(n_x):
-        for j in range(n_y):
-            # print(x[i].shape, y[j].shape)
-            xy_sum += kernel_func(x[i], y[j])
-    xy_mean = xy_sum / (n_x * n_y)
+    if mask_x is not None and mask_y is not None:
+        xy_distances = kernel_func(x[:, None], y[None, :], mask_x[:, None], mask_y[None, :])  # [n_x, n_y]
+        xy_mean = xy_distances.mean()
+    else:
+        xy_distances = kernel_func(x[:, None], y[None, :])  # [n_x, n_y]
+        xy_mean = xy_distances.mean()
 
     mmd = xx_mean + yy_mean - 2 * xy_mean
-
     return mmd
+
+def chamfer_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
+    """
+    Args:
+        x: shape [batch_size, n_points, 3]
+        y: shape [batch_size, n_points, 3]
+    """
+
+    dist1 = torch.min(torch.cdist(x, y), dim=-1)[0]  # [batch, n_points]
+    dist2 = torch.min(torch.cdist(y, x), dim=-1)[0]  # [batch, n_points]
+
+    if mask_x is not None and mask_y is not None:
+        masked_min_dist1 = dist1 * mask_x
+        masked_min_dist2 = dist2 * mask_y
+        chamfer_dist = (masked_min_dist1.sum(dim=-1) / mask_x.sum(dim=-1) + masked_min_dist2.sum(dim=-1) / mask_y.sum(dim=-1)) / 2.0  # [batch]
+    else:
+        chamfer_dist = (dist1.mean(dim=-1) + dist2.mean(dim=-1)) / 2.0  # [batch]
+
+    return torch.exp(-chamfer_dist / (2 * sigma * sigma))
+
+def hausdorff_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
+    """
+    Args:
+        x: shape [batch_size, n_points, 3]
+        y: shape [batch_size, n_points, 3]
+    """
+    dist1 = torch.min(torch.cdist(x, y), dim=-1)[0]  # [batch, n_points]
+    dist2 = torch.min(torch.cdist(y, x), dim=-1)[0]  # [batch, n_points]
+    if mask_x is not None and mask_y is not None:
+        masked_dist1 = dist1 * mask_x
+        masked_dist2 = dist2 * mask_y
+        hausdorff_dist = torch.max(torch.max(masked_dist1, dim=-1)[0], torch.max(masked_dist2, dim=-1)[0])  # [batch]
+    else:
+        hausdorff_dist = torch.max(torch.max(dist1, dim=-1)[0], torch.max(dist2, dim=-1)[0])  # [batch]
+
+    return torch.exp(-hausdorff_dist / (2 * sigma * sigma))
+
+
 
 def stupid_kernel(A,B):
     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
@@ -99,70 +132,70 @@ def stupid_kernel(A,B):
     return dist
 
 
-def hausdorff_distance(A, B):
-    """
-    Compute the bidirectional Hausdorff distance between two point clouds A and B.
+# def hausdorff_distance(A, B):
+#     """
+#     Compute the bidirectional Hausdorff distance between two point clouds A and B.
     
-    Parameters:
-        A (ndarray): First point cloud, shape (N, D).
-        B (ndarray): Second point cloud, shape (M, D).
+#     Parameters:
+#         A (ndarray): First point cloud, shape (N, D).
+#         B (ndarray): Second point cloud, shape (M, D).
 
-    Returns:
-        float: The Hausdorff distance.
-    """
-    d_AB = directed_hausdorff(A, B)[0]  # A → B
-    d_BA = directed_hausdorff(B, A)[0]  # B → A
-    if d_AB <0 or d_BA < 0:
-        breakpoint()
-    return max(d_AB, d_BA)
+#     Returns:
+#         float: The Hausdorff distance.
+#     """
+#     d_AB = directed_hausdorff(A, B)[0]  # A → B
+#     d_BA = directed_hausdorff(B, A)[0]  # B → A
+#     if d_AB <0 or d_BA < 0:
+#         breakpoint()
+#     return max(d_AB, d_BA)
 
-def chamfer_kernel(x, y, sigma=1.0):
-    """
-    Args:
-        x: shape [n_points, 3] 
-        y: shape [n_points, 3] 
-    """
-    def chamfer_distance(p1, p2):
-        p1_np = p1.detach().cpu().numpy()
-        p2_np = p2.detach().cpu().numpy()
+# def chamfer_kernel(x, y, sigma=1.0):
+#     """
+#     Args:
+#         x: shape [n_points, 3] 
+#         y: shape [n_points, 3] 
+#     """
+#     def chamfer_distance(p1, p2):
+#         p1_np = p1.detach().cpu().numpy()
+#         p2_np = p2.detach().cpu().numpy()
         
-        tree1 = cKDTree(p1_np)
-        tree2 = cKDTree(p2_np)
+#         tree1 = cKDTree(p1_np)
+#         tree2 = cKDTree(p2_np)
         
-        dist1, _ = tree1.query(p2_np)
-        dist2, _ = tree2.query(p1_np)
+#         dist1, _ = tree1.query(p2_np)
+#         dist2, _ = tree2.query(p1_np)
         
-        mean_dist = (np.mean(dist1) + np.mean(dist2)) / 2.0
+#         mean_dist = (np.mean(dist1) + np.mean(dist2)) / 2.0
         
-        return torch.tensor(mean_dist, device=p1.device)
+#         return torch.tensor(mean_dist, device=p1.device)
     
-    dist = chamfer_distance(x, y)
-    return torch.exp(-dist / (2 * sigma * sigma))
+#     dist = chamfer_distance(x, y)
+#     return torch.exp(-dist / (2 * sigma * sigma))
 
-def hausdorff_kernel(x, y, sigma=1.0):
-    """
-    Args:
-        x: shape [n_points, 3] 
-        y: shape [n_points, 3] 
-    """
-    def hausdorff_distance(p1, p2):
-        p1_np = p1.detach().cpu().numpy()
-        p2_np = p2.detach().cpu().numpy()
+# def hausdorff_kernel(x, y, sigma=1.0):
+#     """
+#     Args:
+#         x: shape [n_points, 3] 
+#         y: shape [n_points, 3] 
+#     """
+#     def hausdorff_distance(p1, p2):
+#         p1_np = p1.detach().cpu().numpy()
+#         p2_np = p2.detach().cpu().numpy()
         
-        tree1 = cKDTree(p1_np)
-        tree2 = cKDTree(p2_np)
+#         tree1 = cKDTree(p1_np)
+#         tree2 = cKDTree(p2_np)
         
-        dist1, _ = tree1.query(p2_np)
-        dist2, _ = tree2.query(p1_np)
+#         dist1, _ = tree1.query(p2_np)
+#         dist2, _ = tree2.query(p1_np)
         
-        h1 = np.max(dist1)
-        h2 = np.max(dist2)
-        max_dist = max(h1, h2)
+#         h1 = np.max(dist1)
+#         h2 = np.max(dist2)
+#         max_dist = max(h1, h2)
         
-        return torch.tensor(max_dist, device=p1.device)
+#         return torch.tensor(max_dist, device=p1.device)
     
-    dist = hausdorff_distance(x, y)
-    return torch.exp(-dist / (2 * sigma * sigma))
+#     dist = hausdorff_distance(x, y)
+#     return torch.exp(-dist / (2 * sigma * sigma))
 
 # #would take a long time to compute
 # def emd_kernel(x, y, sigma=1.0):
@@ -191,5 +224,5 @@ def hausdorff_kernel(x, y, sigma=1.0):
 #         )
 #         return torch.tensor(gw_dist)
     
-    dist = gromov_wasserstein_distance(x, y)
-    return torch.exp(-dist / (2 * sigma * sigma))
+    # dist = gromov_wasserstein_distance(x, y)
+    # return torch.exp(-dist / (2 * sigma * sigma))
