@@ -8,10 +8,17 @@ from scipy.spatial.distance import cdist
 # from pytorch3d.ops import knn_points
 from scipy.spatial import cKDTree
 import utils
+from scipy.spatial.distance import directed_hausdorff
 
 # 1, further accelerate the computation of mmd?
 # 2, pytorch3d.ops.knn_points is not working? would this accelerate the computation of mmd?
 # 3, mmd sometimes get negative even samples are ro, why? may be difference between U-test and V-test
+
+# faster version todo
+# def stupid_mmd(x, y):
+#     # x is list of point clouds
+#     # y is list of point clouds
+#     # pc size variable, len(x) and len(y) can be diff
 
 
 def compute_mmd(x, y, kernel_func):
@@ -59,8 +66,55 @@ def compute_mmd(x, y, kernel_func):
 
     mmd = xx_mean + yy_mean - 2 * xy_mean
 
-    
     return mmd
+
+def stupid_kernel(A,B):
+    # weak baseline perhaps / exhibiting importance of choosing kernel carefully
+
+    # A is N x 3 point cloud
+    # B is M x 3 point cloud
+
+    meanA, meanB = torch.mean(A, 0), torch.mean(B, 0)
+    covA = torch.einsum('nd,me->de', A, A) / len(A)
+    covB = torch.einsum('nd,me->de', B, B) / len(B)
+
+    embeddingA = torch.cat((meanA, covA.view(-1)))
+    embeddingB = torch.cat((meanB, covB.view(-1)))
+
+    # return torch.sum(embeddingA * embeddingB)
+    dist = torch.norm(embeddingA - embeddingB)
+    kernel_val = torch.exp(-1 * (dist**2) / 1000)
+    return kernel_val
+
+    # arbitrary distance between dumb descriptors!
+    mn = torch.norm(meanA - meanB)
+    cv = torch.norm(covA-covB, p='fro')
+
+    # print(f'mn {mn} cv {cv}')
+    dist = torch.exp((mn**2 + cv**2) / 10000)
+
+    if dist < 0:
+        breakpoint()
+
+    return dist
+
+
+def hausdorff_distance(A, B):
+    """
+    Compute the bidirectional Hausdorff distance between two point clouds A and B.
+    
+    Parameters:
+        A (ndarray): First point cloud, shape (N, D).
+        B (ndarray): Second point cloud, shape (M, D).
+
+    Returns:
+        float: The Hausdorff distance.
+    """
+    d_AB = directed_hausdorff(A, B)[0]  # A → B
+    d_BA = directed_hausdorff(B, A)[0]  # B → A
+    if d_AB <0 or d_BA < 0:
+        breakpoint()
+    return max(d_AB, d_BA)
 
 def chamfer_kernel(x, y, sigma=1.0):
     """
