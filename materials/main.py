@@ -268,8 +268,14 @@ def get_distance_func(cfg, separate_by_label=True):
     # or it can sift out the different labels and make them into two different ones?
 
     pval_method = cfg.pvalue.method
-    from baselines import chamfer_kernel, compute_mmd
-    if pval_method == 'mmd_chamfer':
+    from baselines import chamfer_kernel, compute_mmd, hausdorff_distance, hausdorff_kernel, stupid_kernel
+    if 'mmd' in pval_method:
+        if 'chamfer' in pval_method:
+            individual_distance_function = chamfer_kernel
+        elif 'hausdorff' in pval_method:
+            individual_distance_function = hausdorff_kernel #hausdorff_distance
+        elif 'stupid' in pval_method:
+            individual_distance_function = stupid_kernel
         def dist_func(batch0, batch1):
             list0 = batch0[0].to_data_list()
             list1 = batch1[0].to_data_list()
@@ -292,16 +298,8 @@ def get_distance_func(cfg, separate_by_label=True):
             
             compare0 = [all_data[i].pos for i in compare0inds]
             compare1 = [all_data[i].pos for i in compare1inds]
-            
-            # total = 0
-            # for pc1, pc2 in zip(compare0, compare1):
-            #     breakpoint()
 
-            #     # need to fix this
-            #     total += compute_mmd(pc1.pos, pc2.pos, chamfer_kernel)
-            # total /= len(batch0[0])
-
-            total = compute_mmd(compare0, compare1, chamfer_kernel)
+            total = compute_mmd(compare0, compare1, individual_distance_function)
             return total
 
     return dist_func
@@ -344,6 +342,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
         train_set_for_calib = Subset(datasets['train'], train_inds)
         test_set_for_calib = Subset(datasets['test'], test_inds) 
 
+        start = time.time()
         if pval_method == 'classifier':
             dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
@@ -357,16 +356,14 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
 
             baseline_dists = []
             for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
-                # DO WE WANT TO COMBINE AND SHUFFLE THESE BATCHES? 
-                # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
-                # could also just do train_batch twice, but not a fair comparison
 
                 batch_dist = distance_func_for_calibration(train_batch, test_batch) 
                 baseline_dists.append(batch_dist)
-            dist = torch.mean(baseline_dists)
-        print(f'Run {sample_ind} of calibration had distance {dist}')
+            dist = torch.mean(torch.tensor(baseline_dists))
+        end = time.time()
+        print(f'Run {sample_ind} of calibration had distance {dist} and took {(end - start)/60.0} min')
 
-        calibration_dists.append(dist)
+        calibration_dists.append(float(dist))
 
     # ------- COMPUTING ACTUAL DISTANCE -------
 
@@ -375,6 +372,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     datasets['val'].dataset.set_rotate_everything(False) 
     datasets['test'].dataset.set_rotate_everything(False)
 
+    orig_start = time.time()
     actual_dists = []
     sample_size = pval_args.distance_args.sample_size
     train_sample_size = int(pval_args.distance_args.train_ratio * sample_size)
@@ -387,6 +385,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
         train_set_for_calib = Subset(datasets['train'], train_inds)
         test_set_for_calib = Subset(datasets['test'], test_inds)
 
+        start = time.time()
         if pval_method == 'classifier':
 
             dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
@@ -401,16 +400,17 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
 
             baseline_dists = []
             for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
-                # DO WE WANT TO COMBINE AND SHUFFLE THESE BATCHES? 
-                # ONLY RELEVANT IF TRAIN AND TEST DISTRIBUTION ARE DIFFERENT
-                # could also just do train_batch twice, but not a fair comparison
 
                 batch_dist = distance_func_for_actual(train_batch, test_batch) # distance func needs to do the processing perhaps - make yet another wrapper I guess 
                 baseline_dists.append(batch_dist)
 
-            dist = torch.mean(baseline_dists)
+            dist = torch.mean(torch.tensor(baseline_dists))
+        end = time.time()
+        print(f'Run {sample_ind} of actual had distance {dist} and took {(end - start)/60.0} min')
 
-        actual_dists.append(dist)
+        actual_dists.append(float(dist))
+    end = time.time()
+    print(f'Computing the actual distances took {(end-orig_start)/60.0} min')
 
     # ------- COMPUTING THE P-VALUE -------
     avg_actual_dist = torch.mean(torch.tensor(actual_dists))
@@ -418,7 +418,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     dist_is_smaller = torch.where(diffs < 0)[0]
     p_value = (1 + torch.sum(dist_is_smaller.float())) / (1 + len(calibration_dists))
 
-    return p_value, actual_dists, calibration_dists
+    return float(p_value), actual_dists, calibration_dists
 
 def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_criteria=None):
 
@@ -517,14 +517,14 @@ def main(cfg):
 
         # save p_value results in save_dir
         p_value_res = {'p_value': p_value, 'actual_dists': actual_dists, 'calibration_dists': calibration_dists}
+
+        os.makedirs(save_dir, exist_ok=True)
         filename = os.path.join(save_dir, 'pvalue.pkl')
         with open(filename, 'wb') as f:
             pickle.dump(p_value_res, f)
 
     else:
         # make dataloaders
-
-        
 
         dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
