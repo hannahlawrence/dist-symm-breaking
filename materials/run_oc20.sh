@@ -8,10 +8,9 @@ filter_mol=(
 
 transformed_balance=(
     0.0
-    0.2
-    0.4
-    0.6
-    0.8
+    0.25
+    0.5
+    0.75
     1.0
 )
 
