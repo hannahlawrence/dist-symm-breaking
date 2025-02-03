@@ -103,8 +103,6 @@ def hausdorff_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
 def stupid_kernel(x,y, mask_x, mask_y):
     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
 
-    # A is B x N x 3 point cloud
-    # B is B x M x 3 point cloud
     if mask_x is not None and mask_y is not None:
         # print(x.shape, y.shape, mask_x.shape, mask_y.shape)
         mean_x = torch.sum(x, dim=-2) / torch.sum(mask_x, dim=-1).unsqueeze(-1)
@@ -130,8 +128,8 @@ def stupid_kernel(x,y, mask_x, mask_y):
         embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0], -1)), dim=-1) # B x 12
         embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0], -1)), dim=-1) # B x 12
     else:
-        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0],x.shape[1], -1)), dim=-1) # B x 12
-        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0],y.shape[1], -1)), dim=-1) # B x 12
+        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0],x.shape[1], -1)), dim=-1) # B x 1 x 12
+        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0],y.shape[1], -1)), dim=-1) # 1 x B x 12
 
     # return torch.sum(embeddingA * embeddingB)
     dist = torch.norm(embedding_x - embedding_y, dim=-1)
