@@ -99,9 +99,84 @@ def hausdorff_kernel(x, y, mask_x=None, mask_y=None, sigma=1.0):
 
     return torch.exp(-hausdorff_dist / (2 * sigma * sigma))
 
+def stupid_kernel(x,y, mask_x=None, mask_y=None, sigma=10000):
+    # weak baseline perhaps / exhibiting importance of choosing kernel carefully
 
+    if mask_x is not None and mask_y is not None:
+        # print(x.shape, y.shape, mask_x.shape, mask_y.shape)
+        mean_x = torch.sum(x, dim=-2) / torch.sum(mask_x, dim=-1).unsqueeze(-1)
+        mean_y = torch.sum(y, dim=-2) / torch.sum(mask_y, dim=-1).unsqueeze(-1)
+        if len(x.shape) == 3:
+            cov_x = torch.einsum('bnd,bme->bde', x, x) / torch.sum(mask_x, dim=-1).unsqueeze(-1).unsqueeze(-1)
+            cov_y = torch.einsum('bnd,bme->bde', y, y) / torch.sum(mask_y, dim=-1).unsqueeze(-1).unsqueeze(-1)
+        else:
+            cov_x = torch.einsum('ijnd,ijme->ijde', x, x) / torch.sum(mask_x, dim=-1).unsqueeze(-1).unsqueeze(-1)
+            cov_y = torch.einsum('ijnd,ijme->ijde', y, y) / torch.sum(mask_y, dim=-1).unsqueeze(-1).unsqueeze(-1)
+    else:
+        mean_x, mean_y = torch.mean(x, dim=-2), torch.mean(y, dim=-2) # B x 3
+        if len(x.shape) == 3:
+            cov_x = torch.einsum('bnd,bme->bde', x, x) / x.shape[1] # B x 3 x 3
+            cov_y = torch.einsum('bnd,bme->bde', y, y) / y.shape[1] # B x 3 x 3
+        else:
+            cov_x = torch.einsum('ijnd,ijme->ijde', x, x) / x.shape[2] 
+            cov_y = torch.einsum('ijnd,ijme->ijde', y, y) / y.shape[2]
+    # print(mean_x.shape, cov_x.shape)
+    # print(mean_y.shape, cov_y.shape)
 
-def stupid_kernel(A,B):
+    if len(x.shape) == 3:
+        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0], -1)), dim=-1) # B x 12
+        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0], -1)), dim=-1) # B x 12
+    else:
+        embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0],x.shape[1], -1)), dim=-1) # B x 1 x 12
+        embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0],y.shape[1], -1)), dim=-1) # 1 x B x 12
+
+    # return torch.sum(embeddingA * embeddingB)
+    dist = torch.norm(embedding_x - embedding_y, dim=-1)
+    #print(dist.shape)
+    kernel_val = torch.exp(-1 * (dist**2) / sigma) # B
+    return kernel_val
+
+def stupid_kernel_buggy(A, B, mask_x=None, mask_y=None, sigma=1000):
+    # weak baseline perhaps / exhibiting importance of choosing kernel carefully
+
+    # A is batch x N x 3 point cloud
+    # B is batch x N x 3 point cloud
+
+    if len(A.shape) > 3:
+        A = A.squeeze()
+        B = B.squeeze() # hacky fix
+
+    batchA = A.shape[0]
+    batchB = B.shape[0]
+
+    num_A = torch.ones(batchA) * A.shape[1]
+    num_B = torch.ones(batchB) * B.shape[1]
+
+    if mask_x is not None:
+        # full_mask_x = mask_x.unsqueeze(-1).repeat(1,1,3)
+        # full_mask_y = mask_y.unsqueeze(-1).repeat(1,1,3)
+        # A[full_mask_x] = 0 # this is wrong !!
+        # B[full_mask_y] = 0
+        try:
+            num_A = torch.sum(mask_x.float(), -1)
+            num_B = torch.sum(mask_y.float(), -1)
+        except Exception as e:
+            print(e)
+            breakpoint()
+    meanA, meanB = torch.mean(A, 1), torch.mean(B, 1) # batch x 3 for each
+
+    covA = torch.einsum('bnd,bme->bde', A, A) / num_A.view(-1, 1, 1) # batch x 3 x 3
+    covB = torch.einsum('bnd,bme->bde', B, B) / num_B.view(-1, 1, 1) # batch x 3 x 3
+
+    embeddingA = torch.cat((meanA, covA.view(batchA, -1)), 1)
+    embeddingB = torch.cat((meanB, covB.view(batchB, -1)), 1)
+
+    # return torch.sum(embeddingA * embeddingB)
+    dist = torch.sqrt(torch.sum(torch.abs(embeddingA - embeddingB)**2, -1))
+    kernel_val = torch.exp(-1 * (dist**2) / sigma)
+    return kernel_val
+
+def stupid_kernel_unpar(A,B):
     # weak baseline perhaps / exhibiting importance of choosing kernel carefully
 
     # A is N x 3 point cloud

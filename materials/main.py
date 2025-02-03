@@ -12,6 +12,7 @@ import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
 # OC20 dataset, note you need to install fairchem
 import torch_geometric
+from torch_geometric.data import Batch
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -268,7 +269,7 @@ def get_distance_func(cfg, separate_by_label=True):
     # or it can sift out the different labels and make them into two different ones?
 
     pval_method = cfg.pvalue.method
-    from baselines import chamfer_kernel, compute_mmd, hausdorff_distance, hausdorff_kernel, stupid_kernel
+    from baselines import chamfer_kernel, compute_mmd, hausdorff_kernel, stupid_kernel
     if 'mmd' in pval_method:
         if 'chamfer' in pval_method:
             individual_distance_function = chamfer_kernel
@@ -288,6 +289,9 @@ def get_distance_func(cfg, separate_by_label=True):
             if separate_by_label:
                 compare0inds = torch.where(all_labels == 0)[0]
                 compare1inds = torch.where(all_labels == 1)[0]
+
+                # NEED TO MAKE EQUAL LENGTHS!  
+                ln = min(int(torch.sum(compare0inds)), int(torch.sum(compare1inds)))
             else:
                 randperm = random.sample(range(total_len), total_len)
                 compare0inds = randperm[0:(total_len // 2)]
@@ -296,13 +300,50 @@ def get_distance_func(cfg, separate_by_label=True):
             compare0inds = torch.tensor(compare0inds)
             compare1inds = torch.tensor(compare1inds)
             
-            compare0 = [all_data[i].pos for i in compare0inds]
-            compare1 = [all_data[i].pos for i in compare1inds]
+            compare0 = [all_data[i] for i in compare0inds] # previously .pos
+            compare1 = [all_data[i] for i in compare1inds]
 
-            total = compute_mmd(compare0, compare1, individual_distance_function)
+            print('compare0', len(compare0), 'compare1', len(compare1))
+
+            batch0, batch1 = Batch.from_data_list(compare0), Batch.from_data_list(compare1)
+
+            if cfg.dataset.name == 'qm9':
+                pos0, mask0 = utils.preprocess(batch0, dataset_type="qm9_mmd")
+                pos1, mask1 = utils.preprocess(batch1, dataset_type="qm9_mmd")
+                if len(pos0.shape) > 3:
+                    breakpoint()
+                total = compute_mmd(pos0, pos1, mask0, mask1, individual_distance_function)
+            else:
+                pos0 = [elt.pos for elt in compare0]
+                pos1 = [elt.pos for elt in compare1]
+                mask0 = None
+                mask1 = None
+                # I'm not sure if this works
+                total = compute_mmd(batch0, batch1, individual_distance_function) 
             return total
 
     return dist_func
+
+# loader_0_parallel = DataLoader(dataset_0, batch_size=batch_size, shuffle=False)
+# loader_1_parallel = DataLoader(dataset_1, batch_size=batch_size, shuffle=False)
+
+# iter_0_parallel = iter(loader_0_parallel)
+# iter_1_parallel = iter(loader_1_parallel)
+
+# for i in range(Sample_batches):
+#         try:
+#             pos0, mask0 = utils.preprocess(next(iter_0_parallel)[0], dataset_type="qm9_mmd")
+#             pos1, mask1 = utils.preprocess(next(iter_1_parallel)[0], dataset_type="qm9_mmd")
+#         except StopIteration:
+#             break
+
+# for kernel_name, kernel_func in kernels_parallel.items():
+#                 # start_time = time.time()
+#                 mmd = compute_mmd(pos0, pos1, mask0, mask1, kernel_func)
+#                 # end_time = time.time()
+#                 # print(f'Batch {i+1}, {kernel_name}: {mmd}, Time: {end_time - start_time} seconds')
+#                 # print(f'Batch {i+1}, {kernel_name}: {mmd}')
+#                 mmd_results[kernel_name].append(mmd)
 
 def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     # datasets have 'train', 'val', 'test'
