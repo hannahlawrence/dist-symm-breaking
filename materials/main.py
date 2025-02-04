@@ -307,19 +307,19 @@ def get_distance_func(cfg, separate_by_label=True):
 
             batch0, batch1 = Batch.from_data_list(compare0), Batch.from_data_list(compare1)
 
-            if cfg.dataset.name == 'qm9':
+            if cfg.dataset.name == 'qm9' or cfg.dataset.name == 'oc20':
                 pos0, mask0 = utils.preprocess(batch0, dataset_type="qm9_mmd")
                 pos1, mask1 = utils.preprocess(batch1, dataset_type="qm9_mmd")
                 if len(pos0.shape) > 3:
                     breakpoint()
-                total = compute_mmd(pos0, pos1, mask0, mask1, individual_distance_function)
+                total = compute_mmd(pos0, pos1, mask0, mask1, kernel_func=individual_distance_function)
             else:
-                pos0 = [elt.pos for elt in compare0]
-                pos1 = [elt.pos for elt in compare1]
+                pos0 = torch.stack([all_data[i].pos for i in compare0inds])
+                pos1 = torch.stack([all_data[i].pos for i in compare1inds])
                 mask0 = None
                 mask1 = None
                 # I'm not sure if this works
-                total = compute_mmd(batch0, batch1, individual_distance_function) 
+                total = compute_mmd(pos0, pos1, kernel_func=individual_distance_function) 
             return total
 
     return dist_func
