@@ -418,6 +418,8 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     sample_size = pval_args.distance_args.sample_size
     train_sample_size = int(pval_args.distance_args.train_ratio * sample_size)
     test_sample_size = sample_size - train_sample_size
+    print(f'train_sample_size {train_sample_size} test_sample_size {test_sample_size}')
+    print(f'train_dataset_size {train_dataset_size} test_dataset_size {test_dataset_size}')
     for sample_ind in range(pval_args.distance_args.num_samples):
 
         train_inds = random.sample(range(train_dataset_size), train_sample_size)
@@ -437,7 +439,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
         else:
             # make dataloaders, can adjust as needed
 
-            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.distance_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
             baseline_dists = []
             for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
@@ -457,7 +459,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     avg_actual_dist = torch.mean(torch.tensor(actual_dists))
     diffs = (avg_actual_dist - torch.tensor(calibration_dists))
     dist_is_smaller = torch.where(diffs < 0)[0]
-    p_value = (1 + torch.sum(dist_is_smaller.float())) / (1 + len(calibration_dists))
+    p_value = (1 + len(dist_is_smaller)) / (1 + len(calibration_dists))
 
     return float(p_value), actual_dists, calibration_dists
 
