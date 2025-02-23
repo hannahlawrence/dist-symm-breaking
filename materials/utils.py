@@ -218,7 +218,7 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
     Converts data to padded batch format with mask.
     """
-    if dataset_type == "qm9_mmd":
+    if dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
     if dataset_type == "qm9" or dataset_type == "local_qm9":
