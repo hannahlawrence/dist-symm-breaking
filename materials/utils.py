@@ -18,6 +18,7 @@ import torch_geometric.datasets
 import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
+import random
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -54,39 +55,92 @@ def random_rotation_matrix():
 
     return q
 
-def canonicalize_points(points):
+def canonicalize_points(points, method='closest'):
     """
     Canonicalize an N x 3 tensor of points using a rotation matrix derived
     from Gram-Schmidt orthogonalization of the two points with the greatest norm.
 
     Args:
         points (torch.Tensor): An N x 3 tensor containing points.
+        method (str): 'closest' or 'PCA' or 'PCA_rand_flip' or 'smooth_sample'
 
     Returns:
         torch.Tensor: The canonicalized N x 3 tensor of points.
     """
     if points.size(1) != 3:
         raise ValueError("Input tensor must have dimensions N x 3.")
+    
+    # should I center the points first??
+    centers = torch.sum(points, dim=0) / points.shape[0]
+    points = points - centers
 
-    # Compute the norms of all points
-    norms = torch.norm(points, dim=1)
+    if method == 'closest' or 'smooth' in method: # == 'smooth_sample':
+        # Compute the norms of all points
+        norms = torch.norm(points, dim=1)
 
-    # Find the indices of the two points with the greatest norms
-    top_indices = torch.topk(norms, 2).indices
-    v1, v2 = points[top_indices[0]], points[top_indices[1]]
+        if method == 'closest':
+            # Find the indices of the two points with the greatest norms
+            top_indices = torch.topk(norms, 2).indices
+            v1, v2 = points[top_indices[0]], points[top_indices[1]]
+        elif method == 'smooth_sample':
+            sampled_inds = torch.multinomial(norms, num_samples=2, replacement=False)
+            v1 = points[sampled_inds[0]]
+            v2 = points[sampled_inds[1]]
+        elif method == 'smooth_proper_sample':
+            sampled_ind = torch.multinomial(norms, num_samples=1)
+            v1 = points[sampled_ind][0, :]
+            u1 = v1 / torch.norm(v1)
+            # print('v1', v1.shape, 'u1', u1.shape)
+            # for v2 in points:
+            #     print('v2 in points', v2.shape)
+            #     break
+            all_proj_onto_u1 = [(torch.dot(v2, u1) * u1) for v2 in points]
+            proj_norms = [torch.norm(pp) for pp in all_proj_onto_u1] # set to 0 for sampled_ind
+            proj_norms[sampled_ind] = 0
+            sampled_ind2 = torch.multinomial(torch.tensor(proj_norms), num_samples=1)
+            v2 = points[sampled_ind2][0, :]
+            #print('v2', v2.shape, 'v1', v1.shape, 'u1', u1.shape)
+            # print('sampled_ind', sampled_ind, 'sampled_ind2', sampled_ind2)
+            # for i, elt in enumerate(norms):
+            #     print(f'norms {i} {elt}')
+            # for i, elt in enumerate(proj_norms):
+            #     print(f'proj_norms {i} {elt}')
+            if sampled_ind == sampled_ind2:
+                print('error: sampled the same ind')
 
-    # Gram-Schmidt orthogonalization
-    if torch.norm(v1) < 1e-5:
-        print(f'Error: norm of v1 is too small {torch.norm(v1)}')
-    u1 = v1 / torch.norm(v1)  # Normalize v1 to create u1
-    proj_v2_u1 = (torch.dot(v2, u1) * u1)  # Projection of v2 onto u1
-    u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)  # Orthogonalize and normalize
-    if torch.norm(v2 - proj_v2_u1) < 1e-5:
-        print(f'Error: v1 and v2 are linearly dependent {torch.norm(v2 - proj_v2_u1)}')
-    u3 = torch.linalg.cross(u1, u2)  # Compute u3 as orthogonal to both u1 and u2
 
-    # Create the rotation matrix
-    R = torch.stack([u1, u2, u3], dim=1)  # Each column is a basis vector
+
+            # v2 = # sample prop to the norm of the ortho projection onto v1
+
+        # Gram-Schmidt orthogonalization
+        if torch.norm(v1) < 1e-5:
+            print(f'Error: norm of v1 is too small {torch.norm(v1)}')
+        u1 = v1 / torch.norm(v1)  # Normalize v1 to create u1
+        proj_v2_u1 = (torch.dot(v2, u1) * u1)  # Projection of v2 onto u1
+        u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)  # Orthogonalize and normalize
+        if torch.norm(v2 - proj_v2_u1) < 1e-5:
+            print(f'Error: v1 and v2 are linearly dependent {torch.norm(v2 - proj_v2_u1)}')
+        u3 = torch.linalg.cross(u1, u2)  # Compute u3 as orthogonal to both u1 and u2
+
+        # Create the rotation matrix
+        R = torch.stack([u1, u2, u3], dim=1)  # Each column is a basis vector
+    elif 'PCA' in method:
+        # Compute the covariance matrix
+        centered_points = points
+        cov_matrix = torch.matmul(centered_points.T, centered_points) / (points.shape[0] - 1)
+        
+        # Compute the eigenvalues and eigenvectors (PCA)
+        eigenvalues, eigenvectors = torch.linalg.eigh(cov_matrix)
+        
+        # Sort eigenvectors by eigenvalues in descending order
+        sorted_indices = torch.argsort(eigenvalues, descending=True)
+        R = eigenvectors[:, sorted_indices]
+        
+        # Optionally flip signs randomly
+        if 'rand' in method or 'flip' in method:
+            for i in range(R.shape[1]):
+                if random.choice([True, False]):
+                    R[:, i] *= -1
 
     # Apply the rotation matrix to all points
     canonicalized_points = torch.matmul(points, R)
@@ -109,9 +163,12 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     data.pos = rotated_positions.clone().detach() #torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
 
-def canonicalize_molecule(data):
-    rotated_positions = canonicalize_points(data.pos)
-    data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
+def canonicalize_molecule(data, method='closest'):
+    rotated_positions = canonicalize_points(data.pos, method=method)
+    if type(rotated_positions) == torch.Tensor:
+        data.pos = rotated_positions
+    else:
+        data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
     return data
 
 def count_parameters(model):
@@ -316,8 +373,12 @@ def get_timestamp_for_filename():
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     
 def get_qm9_means_stds(qm9dataset):
-    means = qm9dataset.y.mean(dim=0, keepdim=True)
-    stds = qm9dataset.y.std(dim=0, keepdim=True)
+    try:
+        means = qm9dataset.y.mean(dim=0, keepdim=True)
+        stds = qm9dataset.y.std(dim=0, keepdim=True)
+    except:
+        means = torch.zeros((1, 19))
+        stds = torch.zeros((1, 19))
     return means, stds
 
 def get_md17_means_stds(md17dataset):
@@ -343,7 +404,10 @@ def get_label_from_oc20_element(data, idx):
     return label
 
 def memoized_rotation(data, idx, fixed_quaternions):
-    new_data = rotate_molecule(data, fixed_quaternions[idx])
+    qlen = len(fixed_quaternions)
+    if idx > qlen:
+        idx = random.randint(0, qlen - 1)
+    new_data = rotate_molecule(data, fixed_quaternions[idx % qlen])
     return new_data
 
 def randomized_rotation(data, idx, fixed_quaternions):
@@ -418,16 +482,23 @@ def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
     
     return mol
 
-def visualize_qm9_data(data):
+def visualize_qm9_data(data, savename=None):
     mol = to_rdkit_molecule(data)
     view = py3Dmol.view(
         data=Chem.MolToMolBlock(mol),  # Convert the RDKit molecule for py3Dmol
         style={"stick": {}, "sphere": {"scale": 0.3}}
     )
     view.zoomTo()
-    view.show()
 
-def get_neighborhood_data(data, node_idx, verbose=False):    
+    if savename is not None:
+        view.show()
+        with open(savename, 'wb') as f:
+            f.write(view.png().decode('base64'))
+        
+    else:
+        view.show()
+
+def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False):    
     
     # Extract the local subgraph
     mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
@@ -451,12 +522,29 @@ def get_neighborhood_data(data, node_idx, verbose=False):
     # -----------------------------
     # Step 3: Create New Data Object
     # -----------------------------
-    sub_data = copy.deepcopy(data)
-    sub_data.x = sub_x
-    sub_data.edge_index = sub_edge_index
-    sub_data.edge_attr = sub_edge_attr
-    sub_data.pos = data.pos[neighbor_nodes, :]
-    sub_data.z = data.z[neighbor_nodes]
+    # sub_data = copy.deepcopy(data)
+    # sub_data.x = sub_x
+    # sub_data.edge_index = sub_edge_index
+    # sub_data.edge_attr = sub_edge_attr
+    # sub_data.pos = data.pos[neighbor_nodes, :]
+    # sub_data.z = data.z[neighbor_nodes]
+
+    if idx_to_use == None:
+        idx_to_use = data.idx 
+    else:
+        idx_to_use = idx_to_use
+    sub_data = torch_geometric.data.Data(
+        x=sub_x, 
+        edge_index=sub_edge_index, 
+        edge_attr=sub_edge_attr,
+        pos=data.pos[neighbor_nodes, :],
+        z=data.z[neighbor_nodes],
+        smiles=data.smiles,
+        name=data.name,
+        idx=idx_to_use,
+        y=data.y  # Keep the same target label
+    )
+
     # Data(x=sub_x, edge_index=sub_edge_index, edge_attr=sub_edge_attr, pos=, z=, y=data.y)
     
     if verbose:
@@ -464,3 +552,24 @@ def get_neighborhood_data(data, node_idx, verbose=False):
         print("Subgraph Edges:\n", sub_edge_index)
 
     return sub_data
+
+def extract_neighborhood_graphs(data, k=5):
+    """Extracts local neighborhood graphs from a molecule graph."""
+    graphs = []
+    num_nodes = data.x.size(0)
+
+    for node_idx in range(num_nodes):
+        # Find the k-hop subgraph for the given node
+        edge_index, _, mask = torch_geometric.utils.subgraph(subset=[node_idx], edge_index=data.edge_index, relabel_nodes=True, return_edge_mask=True)
+
+        print('edge_index', edge_index.shape, 'mask', mask.shape)
+        
+        # Create a new data object for the subgraph
+        sub_data = torch_geometric.data.Data(
+            x=data.x[mask], 
+            edge_index=edge_index, 
+            y=data.y  # Keep the same target label
+        )
+        graphs.append(sub_data)
+
+    return graphs
