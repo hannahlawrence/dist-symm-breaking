@@ -16,6 +16,8 @@ import utils
 from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
 import random
+import os
+import torch_geometric
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -52,6 +54,7 @@ class RotatedQM9Dataset(QM9):
         return rotated_data
 
 class LocalQM9Dataset(QM9):
+    # try 1 at local dataset - too slow?
     def __init__(self, root):
         super().__init__(root)
 
@@ -61,6 +64,23 @@ class LocalQM9Dataset(QM9):
         node_idx = int(torch.randint(num_nodes, (1,)))
         sub_data = utils.get_neighborhood_data(data, node_idx)
         return sub_data
+    
+# try 2 at local
+# from torch_geometric.data import Data, Dataset
+#from torch_geometric.utils import subgraph
+class EfficientLocalQM9(torch_geometric.data.Dataset):
+    def __init__(self, root, transform=None, pre_transform=None):
+        super().__init__(root, transform, pre_transform)
+        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+
+    def len(self):
+        return len(self.data_list)
+
+    def get(self, idx):
+        return self.data_list[idx]
+
+    
+
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """

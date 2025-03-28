@@ -25,7 +25,7 @@ from torch.utils.data import Subset
 import utils 
 import models
 from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9 #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -102,10 +102,14 @@ def get_dataset(cfg, dataset_dir):
         if dset_name == 'qm9':
             base_dataset = QM9(root=dataset_dir)
         else:
-            base_dataset = LocalQM9Dataset(root=dataset_dir)
+            base_dataset = EfficientLocalQM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
         
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
+        if 'canonicalize_method' in cfg.dataset.augment_args:
+            method = cfg.dataset.augment_args.canonicalize_method
+        else:
+            method = 'closest'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
         label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
@@ -133,11 +137,18 @@ def get_dataset(cfg, dataset_dir):
 
     if augment_args.do_augment:
         transform_list = []
+        transform_first = False
+        if 'transform_first' in augment_args and augment_args.transform_first:
+            transform_first = True
+
         if augment_args.canonicalize > 0:
             transform_list.append((canonicalize_operator, augment_args.canonicalize))
         if augment_args.transform > 0:
             transform_list.append((transform_operator, augment_args.transform))
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
+
+        if transform_first and len(transform_list) == 2:
+            transform_list.reverse()
 
         if not augment_args.train:
             print('Turning off train augmentation')
