@@ -328,6 +328,17 @@ class TransformerForMD17Rotation(torch.nn.Module):
         output = self.fc_out(x)
         return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1
 
+# Define a small neural network
+class SimpleNN(nn.Module):
+    def __init__(self, hidden_dim=4):
+        super(SimpleNN, self).__init__()
+        self.fc1 = nn.Linear(2, hidden_dim)  # 2 input features -> 4 hidden neurons
+        self.fc2 = nn.Linear(hidden_dim, 2)  # 4 hidden neurons -> 2 output classes
+
+    def forward(self, x):
+        x = torch.relu(self.fc1(x))
+        x = self.fc2(x)  # No softmax; handled by CrossEntropyLoss
+        return x
 
 class CustomMLP(nn.Module):
     def __init__(self, input_features, output_features, hidden_features, num_layers, dropout=0.1):

@@ -21,15 +21,17 @@ import time
 
 import utils 
 from utils import new_empty_dict
-from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset, MetaAugmentedDataset, MetaDetectionDataset
 import os
 import wandb
 from collections import defaultdict
 
 # Set random seed for reproducibility
 # torch.manual_seed(42)
-    
-def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True):
+def last_two_levels(path):
+    return os.path.join(*os.path.normpath(path).split(os.sep)[-2:])
+
+def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
@@ -60,11 +62,16 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     aux_loss_value = aux_criterion(outputs, expected)
                     running_aux_criteria[ac_name] += aux_loss_value
 
+        if train_viz_function is not None:
+            train_viz_function(model=model, dataloader=dataloaders['train'], savename=os.path.join(last_two_levels(save_dir), f'train_viz_epoch_{epoch}.pdf'))
         # Evaluate model
                     
         if 'val' in dataloaders.keys():
             epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
             val_losses.append(epoch_val_loss)
+
+            if train_viz_function is not None:
+                train_viz_function(model=model, dataloader=dataloaders['val'], savename=os.path.join(last_two_levels(save_dir), f'val_viz_epoch_{epoch}.pdf'))
         else:
             epoch_val_loss, epoch_val_criteria = 0, defaultdict(lambda: [0])
 
