@@ -171,6 +171,104 @@ def canonicalize_molecule(data, method='closest'):
         data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
     return data
 
+def canonicalize_toy_circle(data, method="unit"):
+    """
+    Normalizes each 2D point to unit norm, then applies a scaling method.
+
+    Parameters:
+    - data (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+    - method (str): Scaling method. Options:
+        - "unit": Keep unit norm.
+        - "random": Scale using a deterministic pseudo-random factor in [0,1] based on hashing.
+        - "adversarial": Scale to 0.5 if x < 0, and to 1 if x >= 0.
+
+    Returns:
+    - torch.Tensor: Scaled points with the same shape as input.
+    """
+
+    # Normalize all points to unit norm
+    #data = data[0] # ignore the label
+    norm = torch.norm(data, dim=-1, keepdim=True)  # Compute Euclidean norm
+    unit_data = data / norm  # Normalize to lie on the unit circle
+
+    if method == "unit":
+        return unit_data  # Already normalized, return as is
+
+    elif method == "random":
+        # Compute a deterministic pseudo-random scale in [0,1] based on a hash of the input
+        hashed = torch.sin((unit_data * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
+        scale = (hashed - hashed.floor())  # Map to [0, 1]
+        return unit_data * scale  # Scale the normalized data
+
+    elif method == "adversarial":
+        # Assign scale 0.5 if x < 0, else 1.0
+        # change next line if batch to unit_data[:, 0:1]
+        # scale = torch.where(unit_data < 0, 0.5, 1.0)  # 
+        if unit_data[0] < 0:
+            scale = 0.5
+        else:
+            scale = 1.0 
+        # Extract x, scale accordingly
+        return unit_data * scale  # Scale the normalized data
+
+    else:
+        raise ValueError(f"Unknown method: {method}")
+
+def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
+    # the problem is that this function is not using the dataloader, which is unfortunately what it should do
+    # add tomorrow I suppose
+
+    print('savename', savename)
+    model.eval()  # Set model to evaluation mode
+
+    # Define grid range
+    x_min, x_max = -1.2, 1.2 #dataset.data[:, 0].min() - 0.2, dataset.data[:, 0].max() + 0.2
+    y_min, y_max = -1.2, 1.2 #dataset.data[:, 1].min() - 0.2, dataset.data[:, 1].max() + 0.2
+    
+    # Create a mesh grid
+    xx, yy = np.meshgrid(np.linspace(x_min, x_max, resolution),
+                         np.linspace(y_min, y_max, resolution))
+    grid_points = np.c_[xx.ravel(), yy.ravel()]
+    
+    # Convert grid to torch tensor and predict
+    grid_tensor = torch.tensor(grid_points, dtype=torch.float32)
+    with torch.no_grad():
+        grid_preds = model(grid_tensor.to(device)).argmax(dim=1).cpu().numpy()
+    
+    # Reshape predictions into grid shape
+    zz = grid_preds.reshape(xx.shape)
+
+    # Predict labels for dataset points
+    all_preds = []
+    all_data = []
+    for data, label in dataloader:
+        all_data.append(data)
+        with torch.no_grad():
+            data_preds = model(data.to(device)).argmax(dim=1).cpu().numpy() # dataset.data.to(device)
+            all_preds.append(data_preds)
+    data_preds = np.concatenate(all_preds, 0)
+    data = torch.cat(all_data, 0)
+
+    # Plot decision boundary
+    plt.figure()
+    plt.contourf(xx, yy, zz, alpha=0.3, cmap=plt.cm.coolwarm)
+
+    # Plot dataset points colored by predicted labels
+    X = data.numpy() # dataset.data
+    plt.scatter(X[:, 0], X[:, 1], c=data_preds, cmap=plt.cm.coolwarm, edgecolors='k')
+
+    plt.xlabel("X-axis")
+    plt.ylabel("Y-axis")
+    if title is None:
+        plt.title("Learned Decision Boundary (Points Colored by Predicted Labels)")
+    else:
+        plt.title(title)
+    if savename is None:
+        plt.show()
+    else:
+        plt.savefig(savename)
+        plt.close()
+
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
@@ -308,6 +406,8 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
         # Use `to_dense_batch` to group features by batch
         node_features, mask = to_dense_batch(node_features, batch=batch)
         return node_features, mask
+    elif dataset_type == 'toycircle':
+        return data
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
@@ -393,15 +493,19 @@ def get_oc20_means_stds(oc20dataset):
 
 def get_label_from_qm9_element(data, means, stds): # 4:16
     label = (data.y[0, :] - means[0, :]) / stds[0, :]
-    return label
+    return data, label # previously was just label
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
-    return label
+    return data, label
 
 def get_label_from_oc20_element(data, idx):
     label = data[idx].energy
-    return label
+    return data, label
+
+def get_label_from_toy_circle_element(data):
+    label = data[1]
+    return data[0], label
 
 def memoized_rotation(data, idx, fixed_quaternions):
     qlen = len(fixed_quaternions)
