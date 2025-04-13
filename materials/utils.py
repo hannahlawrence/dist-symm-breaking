@@ -18,6 +18,7 @@ import torch_geometric.datasets
 import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
+import random
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -54,39 +55,92 @@ def random_rotation_matrix():
 
     return q
 
-def canonicalize_points(points):
+def canonicalize_points(points, method='closest'):
     """
     Canonicalize an N x 3 tensor of points using a rotation matrix derived
     from Gram-Schmidt orthogonalization of the two points with the greatest norm.
 
     Args:
         points (torch.Tensor): An N x 3 tensor containing points.
+        method (str): 'closest' or 'PCA' or 'PCA_rand_flip' or 'smooth_sample'
 
     Returns:
         torch.Tensor: The canonicalized N x 3 tensor of points.
     """
     if points.size(1) != 3:
         raise ValueError("Input tensor must have dimensions N x 3.")
+    
+    # should I center the points first??
+    centers = torch.sum(points, dim=0) / points.shape[0]
+    points = points - centers
 
-    # Compute the norms of all points
-    norms = torch.norm(points, dim=1)
+    if method == 'closest' or 'smooth' in method: # == 'smooth_sample':
+        # Compute the norms of all points
+        norms = torch.norm(points, dim=1)
 
-    # Find the indices of the two points with the greatest norms
-    top_indices = torch.topk(norms, 2).indices
-    v1, v2 = points[top_indices[0]], points[top_indices[1]]
+        if method == 'closest':
+            # Find the indices of the two points with the greatest norms
+            top_indices = torch.topk(norms, 2).indices
+            v1, v2 = points[top_indices[0]], points[top_indices[1]]
+        elif method == 'smooth_sample':
+            sampled_inds = torch.multinomial(norms, num_samples=2, replacement=False)
+            v1 = points[sampled_inds[0]]
+            v2 = points[sampled_inds[1]]
+        elif method == 'smooth_proper_sample':
+            sampled_ind = torch.multinomial(norms, num_samples=1)
+            v1 = points[sampled_ind][0, :]
+            u1 = v1 / torch.norm(v1)
+            # print('v1', v1.shape, 'u1', u1.shape)
+            # for v2 in points:
+            #     print('v2 in points', v2.shape)
+            #     break
+            all_proj_onto_u1 = [(torch.dot(v2, u1) * u1) for v2 in points]
+            proj_norms = [torch.norm(pp) for pp in all_proj_onto_u1] # set to 0 for sampled_ind
+            proj_norms[sampled_ind] = 0
+            sampled_ind2 = torch.multinomial(torch.tensor(proj_norms), num_samples=1)
+            v2 = points[sampled_ind2][0, :]
+            #print('v2', v2.shape, 'v1', v1.shape, 'u1', u1.shape)
+            # print('sampled_ind', sampled_ind, 'sampled_ind2', sampled_ind2)
+            # for i, elt in enumerate(norms):
+            #     print(f'norms {i} {elt}')
+            # for i, elt in enumerate(proj_norms):
+            #     print(f'proj_norms {i} {elt}')
+            if sampled_ind == sampled_ind2:
+                print('error: sampled the same ind')
 
-    # Gram-Schmidt orthogonalization
-    if torch.norm(v1) < 1e-5:
-        print(f'Error: norm of v1 is too small {torch.norm(v1)}')
-    u1 = v1 / torch.norm(v1)  # Normalize v1 to create u1
-    proj_v2_u1 = (torch.dot(v2, u1) * u1)  # Projection of v2 onto u1
-    u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)  # Orthogonalize and normalize
-    if torch.norm(v2 - proj_v2_u1) < 1e-5:
-        print(f'Error: v1 and v2 are linearly dependent {torch.norm(v2 - proj_v2_u1)}')
-    u3 = torch.linalg.cross(u1, u2)  # Compute u3 as orthogonal to both u1 and u2
 
-    # Create the rotation matrix
-    R = torch.stack([u1, u2, u3], dim=1)  # Each column is a basis vector
+
+            # v2 = # sample prop to the norm of the ortho projection onto v1
+
+        # Gram-Schmidt orthogonalization
+        if torch.norm(v1) < 1e-5:
+            print(f'Error: norm of v1 is too small {torch.norm(v1)}')
+        u1 = v1 / torch.norm(v1)  # Normalize v1 to create u1
+        proj_v2_u1 = (torch.dot(v2, u1) * u1)  # Projection of v2 onto u1
+        u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)  # Orthogonalize and normalize
+        if torch.norm(v2 - proj_v2_u1) < 1e-5:
+            print(f'Error: v1 and v2 are linearly dependent {torch.norm(v2 - proj_v2_u1)}')
+        u3 = torch.linalg.cross(u1, u2)  # Compute u3 as orthogonal to both u1 and u2
+
+        # Create the rotation matrix
+        R = torch.stack([u1, u2, u3], dim=1)  # Each column is a basis vector
+    elif 'PCA' in method:
+        # Compute the covariance matrix
+        centered_points = points
+        cov_matrix = torch.matmul(centered_points.T, centered_points) / (points.shape[0] - 1)
+        
+        # Compute the eigenvalues and eigenvectors (PCA)
+        eigenvalues, eigenvectors = torch.linalg.eigh(cov_matrix)
+        
+        # Sort eigenvectors by eigenvalues in descending order
+        sorted_indices = torch.argsort(eigenvalues, descending=True)
+        R = eigenvectors[:, sorted_indices]
+        
+        # Optionally flip signs randomly
+        if 'rand' in method or 'flip' in method:
+            for i in range(R.shape[1]):
+                if random.choice([True, False]):
+                    R[:, i] *= -1
 
     # Apply the rotation matrix to all points
     canonicalized_points = torch.matmul(points, R)
@@ -109,10 +163,111 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     data.pos = rotated_positions.clone().detach() #torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
 
-def canonicalize_molecule(data):
-    rotated_positions = canonicalize_points(data.pos)
-    data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
+def canonicalize_molecule(data, method='closest'):
+    rotated_positions = canonicalize_points(data.pos, method=method)
+    if type(rotated_positions) == torch.Tensor:
+        data.pos = rotated_positions
+    else:
+        data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
     return data
+
+def canonicalize_toy_circle(data, method="unit"):
+    """
+    Normalizes each 2D point to unit norm, then applies a scaling method.
+
+    Parameters:
+    - data (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+    - method (str): Scaling method. Options:
+        - "unit": Keep unit norm.
+        - "random": Scale using a deterministic pseudo-random factor in [0,1] based on hashing.
+        - "adversarial": Scale to 0.5 if x < 0, and to 1 if x >= 0.
+
+    Returns:
+    - torch.Tensor: Scaled points with the same shape as input.
+    """
+
+    # Normalize all points to unit norm
+    #data = data[0] # ignore the label
+    norm = torch.norm(data, dim=-1, keepdim=True)  # Compute Euclidean norm
+    unit_data = data / norm  # Normalize to lie on the unit circle
+
+    if method == "unit":
+        return unit_data  # Already normalized, return as is
+
+    elif method == "random":
+        # Compute a deterministic pseudo-random scale in [0,1] based on a hash of the input
+        hashed = torch.sin((unit_data * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
+        scale = (hashed - hashed.floor())  # Map to [0, 1]
+        return unit_data * scale  # Scale the normalized data
+
+    elif method == "adversarial":
+        # Assign scale 0.5 if x < 0, else 1.0
+        # change next line if batch to unit_data[:, 0:1]
+        # scale = torch.where(unit_data < 0, 0.5, 1.0)  # 
+        if unit_data[0] < 0:
+            scale = 0.5
+        else:
+            scale = 1.0 
+        # Extract x, scale accordingly
+        return unit_data * scale  # Scale the normalized data
+
+    else:
+        raise ValueError(f"Unknown method: {method}")
+
+def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
+    # the problem is that this function is not using the dataloader, which is unfortunately what it should do
+    # add tomorrow I suppose
+
+    print('savename', savename)
+    model.eval()  # Set model to evaluation mode
+
+    # Define grid range
+    x_min, x_max = -1.2, 1.2 #dataset.data[:, 0].min() - 0.2, dataset.data[:, 0].max() + 0.2
+    y_min, y_max = -1.2, 1.2 #dataset.data[:, 1].min() - 0.2, dataset.data[:, 1].max() + 0.2
+    
+    # Create a mesh grid
+    xx, yy = np.meshgrid(np.linspace(x_min, x_max, resolution),
+                         np.linspace(y_min, y_max, resolution))
+    grid_points = np.c_[xx.ravel(), yy.ravel()]
+    
+    # Convert grid to torch tensor and predict
+    grid_tensor = torch.tensor(grid_points, dtype=torch.float32)
+    with torch.no_grad():
+        grid_preds = model(grid_tensor.to(device)).argmax(dim=1).cpu().numpy()
+    
+    # Reshape predictions into grid shape
+    zz = grid_preds.reshape(xx.shape)
+
+    # Predict labels for dataset points
+    all_preds = []
+    all_data = []
+    for data, label in dataloader:
+        all_data.append(data)
+        with torch.no_grad():
+            data_preds = model(data.to(device)).argmax(dim=1).cpu().numpy() # dataset.data.to(device)
+            all_preds.append(data_preds)
+    data_preds = np.concatenate(all_preds, 0)
+    data = torch.cat(all_data, 0)
+
+    # Plot decision boundary
+    plt.figure()
+    plt.contourf(xx, yy, zz, alpha=0.3, cmap=plt.cm.coolwarm)
+
+    # Plot dataset points colored by predicted labels
+    X = data.numpy() # dataset.data
+    plt.scatter(X[:, 0], X[:, 1], c=data_preds, cmap=plt.cm.coolwarm, edgecolors='k')
+
+    plt.xlabel("X-axis")
+    plt.ylabel("Y-axis")
+    if title is None:
+        plt.title("Learned Decision Boundary (Points Colored by Predicted Labels)")
+    else:
+        plt.title(title)
+    if savename is None:
+        plt.show()
+    else:
+        plt.savefig(savename)
+        plt.close()
 
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -218,10 +373,10 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
     Converts data to padded batch format with mask.
     """
-    if dataset_type == "qm9_mmd":
+    if dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
-    if dataset_type == "qm9":
+    if dataset_type == "qm9" or dataset_type == "local_qm9":
         # changing to just use atom types for now
         node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
@@ -251,6 +406,8 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
         # Use `to_dense_batch` to group features by batch
         node_features, mask = to_dense_batch(node_features, batch=batch)
         return node_features, mask
+    elif dataset_type == 'toycircle':
+        return data
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
@@ -316,8 +473,12 @@ def get_timestamp_for_filename():
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     
 def get_qm9_means_stds(qm9dataset):
-    means = qm9dataset.y.mean(dim=0, keepdim=True)
-    stds = qm9dataset.y.std(dim=0, keepdim=True)
+    try:
+        means = qm9dataset.y.mean(dim=0, keepdim=True)
+        stds = qm9dataset.y.std(dim=0, keepdim=True)
+    except:
+        means = torch.zeros((1, 19))
+        stds = torch.zeros((1, 19))
     return means, stds
 
 def get_md17_means_stds(md17dataset):
@@ -332,18 +493,25 @@ def get_oc20_means_stds(oc20dataset):
 
 def get_label_from_qm9_element(data, means, stds): # 4:16
     label = (data.y[0, :] - means[0, :]) / stds[0, :]
-    return label
+    return data, label # previously was just label
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
-    return label
+    return data, label
 
 def get_label_from_oc20_element(data, idx):
     label = data[idx].energy
-    return label
+    return data, label
+
+def get_label_from_toy_circle_element(data):
+    label = data[1]
+    return data[0], label
 
 def memoized_rotation(data, idx, fixed_quaternions):
-    new_data = rotate_molecule(data, fixed_quaternions[idx])
+    qlen = len(fixed_quaternions)
+    if idx > qlen:
+        idx = random.randint(0, qlen - 1)
+    new_data = rotate_molecule(data, fixed_quaternions[idx % qlen])
     return new_data
 
 def randomized_rotation(data, idx, fixed_quaternions):
@@ -418,16 +586,23 @@ def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
     
     return mol
 
-def visualize_qm9_data(data):
+def visualize_qm9_data(data, savename=None):
     mol = to_rdkit_molecule(data)
     view = py3Dmol.view(
         data=Chem.MolToMolBlock(mol),  # Convert the RDKit molecule for py3Dmol
         style={"stick": {}, "sphere": {"scale": 0.3}}
     )
     view.zoomTo()
-    view.show()
 
-def get_neighborhood_data(data, node_idx, verbose=False):    
+    if savename is not None:
+        view.show()
+        with open(savename, 'wb') as f:
+            f.write(view.png().decode('base64'))
+        
+    else:
+        view.show()
+
+def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False):    
     
     # Extract the local subgraph
     mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
@@ -451,12 +626,29 @@ def get_neighborhood_data(data, node_idx, verbose=False):
     # -----------------------------
     # Step 3: Create New Data Object
     # -----------------------------
-    sub_data = copy.deepcopy(data)
-    sub_data.x = sub_x
-    sub_data.edge_index = sub_edge_index
-    sub_data.edge_attr = sub_edge_attr
-    sub_data.pos = data.pos[neighbor_nodes, :]
-    sub_data.z = data.z[neighbor_nodes]
+    # sub_data = copy.deepcopy(data)
+    # sub_data.x = sub_x
+    # sub_data.edge_index = sub_edge_index
+    # sub_data.edge_attr = sub_edge_attr
+    # sub_data.pos = data.pos[neighbor_nodes, :]
+    # sub_data.z = data.z[neighbor_nodes]
+
+    if idx_to_use == None:
+        idx_to_use = data.idx 
+    else:
+        idx_to_use = idx_to_use
+    sub_data = torch_geometric.data.Data(
+        x=sub_x, 
+        edge_index=sub_edge_index, 
+        edge_attr=sub_edge_attr,
+        pos=data.pos[neighbor_nodes, :],
+        z=data.z[neighbor_nodes],
+        smiles=data.smiles,
+        name=data.name,
+        idx=idx_to_use,
+        y=data.y  # Keep the same target label
+    )
+
     # Data(x=sub_x, edge_index=sub_edge_index, edge_attr=sub_edge_attr, pos=, z=, y=data.y)
     
     if verbose:
@@ -464,3 +656,24 @@ def get_neighborhood_data(data, node_idx, verbose=False):
         print("Subgraph Edges:\n", sub_edge_index)
 
     return sub_data
+
+def extract_neighborhood_graphs(data, k=5):
+    """Extracts local neighborhood graphs from a molecule graph."""
+    graphs = []
+    num_nodes = data.x.size(0)
+
+    for node_idx in range(num_nodes):
+        # Find the k-hop subgraph for the given node
+        edge_index, _, mask = torch_geometric.utils.subgraph(subset=[node_idx], edge_index=data.edge_index, relabel_nodes=True, return_edge_mask=True)
+
+        print('edge_index', edge_index.shape, 'mask', mask.shape)
+        
+        # Create a new data object for the subgraph
+        sub_data = torch_geometric.data.Data(
+            x=data.x[mask], 
+            edge_index=edge_index, 
+            y=data.y  # Keep the same target label
+        )
+        graphs.append(sub_data)
+
+    return graphs

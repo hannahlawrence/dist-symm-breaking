@@ -8,3 +8,4 @@ verbose: True
 use_wandb: True
 split_seed: 0 # for determining train/val/test split
 training_seed: 0 # for randomness from training
+load_checkpoint_path: None

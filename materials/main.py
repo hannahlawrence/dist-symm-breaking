@@ -24,8 +24,8 @@ from torch.utils.data import Subset
 
 import utils 
 import models
-from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN, SimpleNN
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -87,6 +87,8 @@ def get_transform_operator(dataset_cfg):
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+    elif 'toycircle' in dset_name:
+        transform_operator = (lambda data, idx: (data, idx))
     return transform_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -102,10 +104,14 @@ def get_dataset(cfg, dataset_dir):
         if dset_name == 'qm9':
             base_dataset = QM9(root=dataset_dir)
         else:
-            base_dataset = LocalQM9Dataset(root=dataset_dir)
+            base_dataset = EfficientLocalQM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
         
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data))
+        if 'canonicalize_method' in cfg.dataset.augment_args:
+            method = cfg.dataset.augment_args.canonicalize_method
+        else:
+            method = 'closest'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
         label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
@@ -121,6 +127,18 @@ def get_dataset(cfg, dataset_dir):
         #means, stds = utils.get_oc20_means_stds(base_dataset)
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
     
+    elif dset_name == 'toycircle':
+        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base)
+
+        if 'canonicalize_method' in cfg.dataset.augment_args:
+            method = cfg.dataset.augment_args.canonicalize_method
+        else:
+            method = 'unit'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_toy_circle(data, method=method))
+        label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # see if this works
+        # is label_operator only applied to the pipeline? where is it applied?
+
+    
     if dataset_cfg.task == 'detect_transform':
         label_operator = None
 
@@ -133,11 +151,18 @@ def get_dataset(cfg, dataset_dir):
 
     if augment_args.do_augment:
         transform_list = []
+        transform_first = False
+        if 'transform_first' in augment_args and augment_args.transform_first:
+            transform_first = True
+
         if augment_args.canonicalize > 0:
             transform_list.append((canonicalize_operator, augment_args.canonicalize))
         if augment_args.transform > 0:
             transform_list.append((transform_operator, augment_args.transform))
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
+
+        if transform_first and len(transform_list) == 2:
+            transform_list.reverse()
 
         if not augment_args.train:
             print('Turning off train augmentation')
@@ -149,7 +174,10 @@ def get_dataset(cfg, dataset_dir):
             print('Turning off test augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['test'])
     else:
+        #processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator)
         processed_dataset = base_dataset 
+        # ah, so label_operator is not applied to base_dataset I guess
+
         # problem: augmented dataset has labels, otherwise it does not! 
 
     if dataset_cfg.task == 'detect_transform':
@@ -172,6 +200,9 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
+        elif 'toycircle' in dset_name:
+            criterion = nn.CrossEntropyLoss()
+            aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
     return dataset, criterion, aux_criteria, absolute_inds
 
@@ -418,6 +449,8 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     sample_size = pval_args.distance_args.sample_size
     train_sample_size = int(pval_args.distance_args.train_ratio * sample_size)
     test_sample_size = sample_size - train_sample_size
+    print(f'train_sample_size {train_sample_size} test_sample_size {test_sample_size}')
+    print(f'train_dataset_size {train_dataset_size} test_dataset_size {test_dataset_size}')
     for sample_ind in range(pval_args.distance_args.num_samples):
 
         train_inds = random.sample(range(train_dataset_size), train_sample_size)
@@ -437,7 +470,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
         else:
             # make dataloaders, can adjust as needed
 
-            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.calibration_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+            dataloaders = get_loaders({'train': train_set_for_calib, 'test': test_set_for_calib}, batch_size=cfg.pvalue.distance_args.sample_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
             baseline_dists = []
             for train_batch, test_batch in zip(dataloaders['train'], dataloaders['test']):
@@ -457,7 +490,7 @@ def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     avg_actual_dist = torch.mean(torch.tensor(actual_dists))
     diffs = (avg_actual_dist - torch.tensor(calibration_dists))
     dist_is_smaller = torch.where(diffs < 0)[0]
-    p_value = (1 + torch.sum(dist_is_smaller.float())) / (1 + len(calibration_dists))
+    p_value = (1 + len(dist_is_smaller)) / (1 + len(calibration_dists))
 
     return float(p_value), actual_dists, calibration_dists
 
@@ -480,6 +513,11 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
         group=cfg.dataset.name,
         config=primitive_cfg)
 
+    if cfg.dataset.name == 'toycircle':
+        train_viz_function = utils.plot_decision_boundary
+    else:
+        train_viz_function = None
+
     # get model
     model = get_model(cfg.model)
     num_param = utils.count_parameters(model)
@@ -487,6 +525,14 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     # get optimizer
     optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
+
+    # load from checkpoint if desired
+    if 'load_checkpoint_path' in cfg.training.keys():
+        if cfg.training['load_checkpoint_path'] != 'None':
+            print(f'Loading from checkpoint {cfg.training.load_checkpoint_path}')
+            checkpoint = torch.load(cfg.training.load_checkpoint_path)
+            model.load_state_dict(checkpoint['model_state_dict'])
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
 
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
@@ -499,7 +545,8 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     verbose=cfg.training.verbose,
     use_wandb=cfg.training.use_wandb,
     dataset_cfg=cfg.dataset,
-    save_dir=checkpoint_dir)
+    save_dir=checkpoint_dir,
+    train_viz_function=train_viz_function)
 
     # make a symbolic link
     os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
@@ -520,6 +567,18 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     return results, results_file
 
+def get_name(cfg):
+    if 'save_dir' in cfg:
+        save_dir = f'{cfg.save_dir}'
+    else:
+        if 'canonicalize_method' in cfg.dataset.augment_args.keys():
+            canon_str = f'_{cfg.dataset.augment_args.canonicalize_method}'
+        else:
+            canon_str = ""
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform_{cfg.dataset.augment_args.transform}-canon_{cfg.dataset.augment_args.canonicalize}{canon_str}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+
+    return save_dir
+
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg):
     # Print the loaded configuration
@@ -528,10 +587,7 @@ def main(cfg):
     # start profiler
     libcudart.cudaProfilerStart()
 
-    if 'save_dir' in cfg:
-        save_dir = f'{cfg.save_dir}'
-    else:
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform{cfg.dataset.augment_args.transform}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+    save_dir = get_name(cfg)
     
     if os.path.exists(save_dir):
         save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}' 
@@ -539,6 +595,7 @@ def main(cfg):
 
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
+    os.makedirs(dataset_dir, exist_ok=True)
     dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
 
     print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
