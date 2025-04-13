@@ -526,6 +526,14 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     # get optimizer
     optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
 
+    # load from checkpoint if desired
+    if 'load_checkpoint_path' in cfg.training.keys():
+        if cfg.training['load_checkpoint_path'] != 'None':
+            print(f'Loading from checkpoint {cfg.training.load_checkpoint_path}')
+            checkpoint = torch.load(cfg.training.load_checkpoint_path)
+            model.load_state_dict(checkpoint['model_state_dict'])
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
     criterion=criterion,  # e.g. cross entropy loss
@@ -559,6 +567,18 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     return results, results_file
 
+def get_name(cfg):
+    if 'save_dir' in cfg:
+        save_dir = f'{cfg.save_dir}'
+    else:
+        if 'canonicalize_method' in cfg.dataset.augment_args.keys():
+            canon_str = f'_{cfg.dataset.augment_args.canonicalize_method}'
+        else:
+            canon_str = ""
+        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform_{cfg.dataset.augment_args.transform}-canon_{cfg.dataset.augment_args.canonicalize}{canon_str}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+
+    return save_dir
+
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg):
     # Print the loaded configuration
@@ -567,10 +587,7 @@ def main(cfg):
     # start profiler
     libcudart.cudaProfilerStart()
 
-    if 'save_dir' in cfg:
-        save_dir = f'{cfg.save_dir}'
-    else:
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform_{cfg.dataset.augment_args.transform}-canon_{cfg.dataset.augment_args.canonicalize}_{cfg.dataset.augment_args.canonicalize_method}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+    save_dir = get_name(cfg)
     
     if os.path.exists(save_dir):
         save_dir = f'{save_dir}_{utils.get_timestamp_for_filename()}' 
