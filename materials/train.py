@@ -153,7 +153,16 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     if save_dir is not None:
         checkpoint_path = os.path.join(save_dir, f'model.pt')
         results['checkpoint_path'] = checkpoint_path
-        torch.save(model.state_dict(), checkpoint_path)
+
+        checkpoint = {
+            'epoch': epoch,
+            'model_state_dict': model.state_dict(),
+            'optimizer_state_dict': optimizer.state_dict(),
+            #'scheduler_state_dict': scheduler.state_dict() if scheduler else None,
+            'results': results
+        }
+
+        torch.save(checkpoint, checkpoint_path)
 
     elapsed_time = (current_time - start_time)/60.0
     results['elapsed_time'] = elapsed_time
