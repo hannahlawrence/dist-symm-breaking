@@ -16,6 +16,9 @@ import utils
 from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
 import random
+import os
+import torch_geometric
+import matplotlib.pyplot as plt
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -52,6 +55,7 @@ class RotatedQM9Dataset(QM9):
         return rotated_data
 
 class LocalQM9Dataset(QM9):
+    # try 1 at local dataset - too slow?
     def __init__(self, root):
         super().__init__(root)
 
@@ -61,6 +65,23 @@ class LocalQM9Dataset(QM9):
         node_idx = int(torch.randint(num_nodes, (1,)))
         sub_data = utils.get_neighborhood_data(data, node_idx)
         return sub_data
+    
+# try 2 at local
+# from torch_geometric.data import Data, Dataset
+#from torch_geometric.utils import subgraph
+class EfficientLocalQM9(torch_geometric.data.Dataset):
+    def __init__(self, root, transform=None, pre_transform=None):
+        super().__init__(root, transform, pre_transform)
+        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+
+    def len(self):
+        return len(self.data_list)
+
+    def get(self, idx):
+        return self.data_list[idx]
+
+    
+
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """
@@ -167,7 +188,8 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
         data = self.base_dataset[idx]
 
         if self.label_operator is not None:
-            label = self.label_operator(data)
+            data, label = self.label_operator(data)
+
         
         for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
@@ -377,3 +399,76 @@ class AugmentedMD17Dataset(MD17):
         label = (data.energy - self.means) / self.stds
 
         return data, label
+
+# to edit
+class ToyCircleDataset(Dataset):
+    def __init__(self, root, num_samples=1000, radius=1.0, mode="random", regen=False):
+        """
+        Args:
+            num_samples (int): Number of points to generate.
+            radius (float): Maximum radius for random mode, fixed radius for circular mode.
+            mode (str): "circle" to place points on a circle, "random" to spread within radius.
+        """
+        self.num_samples = num_samples
+        self.radius = radius
+        self.mode = mode.lower()
+
+        save_name = os.path.join(root, f'toy_circle-mode_{mode}-num_samples_{num_samples}-radius_{radius}.pt')
+
+        if os.path.exists(save_name) and not regen:
+            loaded = torch.load(save_name)
+            self.data = loaded['data']
+            self.labels = loaded['labels']
+        else:
+            self.data, self.labels = self.generate_data()
+            # re-save: 
+            self.save(save_name)
+
+    def generate_data(self):
+        if self.mode == "circle":
+            angles = 2 * np.pi * np.random.rand(self.num_samples)
+            x = self.radius * np.cos(angles)
+            y = self.radius * np.sin(angles)
+        elif self.mode == "random":
+            r = self.radius * np.sqrt(np.random.rand(self.num_samples))
+            angles = 2 * np.pi * np.random.rand(self.num_samples)
+            x = r * np.cos(angles)
+            y = r * np.sin(angles)
+        else:
+            raise ValueError("Mode must be 'circle' or 'random'.")
+
+        points = np.column_stack((x, y))
+        labels = (x > 0).astype(int)  # 0 for x < 0, 1 for x > 0
+        return torch.tensor(points, dtype=torch.float32), torch.tensor(labels, dtype=torch.long)
+
+    def __len__(self):
+        return self.num_samples
+
+    def __getitem__(self, idx):
+        return self.data[idx], self.labels[idx]
+
+    def save(self, filename):
+        torch.save({"data": self.data, "labels": self.labels}, filename)
+
+    # not used??
+    @staticmethod
+    def load(filename):
+        loaded = torch.load(filename)
+        dataset = ToyCircleDataset()
+        dataset.data = loaded["data"]
+        dataset.labels = loaded["labels"]
+        dataset.num_samples = len(dataset.data)
+        return dataset
+
+    def visualize(self, num_points=500):
+        num_points = min(num_points, self.num_samples)
+        x, y = self.data[:num_points, 0].numpy(), self.data[:num_points, 1].numpy()
+        labels = self.labels[:num_points].numpy()
+
+        plt.figure(figsize=(6, 6))
+        plt.scatter(x[labels == 0], y[labels == 0], color='blue', label="Class 0 (x < 0)")
+        plt.scatter(x[labels == 1], y[labels == 1], color='red', label="Class 1 (x > 0)")
+        plt.axvline(0, color='black', linestyle='--', linewidth=1)  # Decision boundary
+        plt.legend()
+        plt.title(f"Binary Classification Dataset ({self.mode} mode)")
+        plt.show()

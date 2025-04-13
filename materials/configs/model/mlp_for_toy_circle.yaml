@@ -1,0 +1,4 @@
+name: "SimpleNN"
+
+model_args:
+  hidden_dim: 4
