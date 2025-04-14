@@ -279,64 +279,83 @@ def plot_angles_distribution(angles):
     plt.savefig("angle_dist.pdf")
     #plt.show()
 
-import numpy as np
-import matplotlib.pyplot as plt
+import plotly.graph_objects as go
 from mpl_toolkits.mplot3d import Axes3D
 
-import numpy as np
-import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D
-
-def plot_3d_voxel_histogram(all_vecs, bins=20, title='', filename='axes_voxel_plot.png'):
+def plot_3d_voxel_histogram(all_vecs, title, filename = "moment_3d_dist.html"):
     """
-    Plot a 3D voxel histogram of principal axes directions.
+    Visualize the density of principal axis directions in 3D using voxels and Plotly.
 
     Parameters:
-    - all_vecs: np.array of shape (n_samples, 3, 3). Each [i,:,:] is the 3 principal axes for molecule i.
-    - bins: Number of bins along each axis for the histogram.
-    - title: Plot title.
-    - filename: File path to save the image.
+    - all_vecs: array of shape (n_samples, 3, 3)
+    - title: plot title
+    - filename: path to save HTML
     """
-    all_vecs = np.array(all_vecs)
+    all_vecs = np.array(all_vecs)  # (n_samples, 3, 3)
 
-    fig = plt.figure(figsize=(10, 8))
-    ax = fig.add_subplot(111, projection='3d')
+    # Each axis direction: shape (n_samples, 3)
+    directions = [all_vecs[:, :, i] for i in range(3)]
 
-    colors = ['Reds', 'Greens', 'Blues']
-    labels = ['Axis 1', 'Axis 2', 'Axis 3']
+    # Normalize to unit vectors (optional)
+    directions = [v / np.linalg.norm(v, axis=1, keepdims=True) for v in directions]
 
-    for i in range(3):
-        vectors = all_vecs[:, :, i]  # shape (n_samples, 3)
-        
-        # Fix: Ensure the range for each axis is -1 to 1
-        hist, edges = np.histogramdd(vectors, bins=(int(bins), int(bins), int(bins)))#, range=[[-1, 1], [-1, 1], [-1, 1]])
+    colors = ['red', 'green', 'blue']
+    axis_labels = ['Axis 1', 'Axis 2', 'Axis 3']
 
-        # Get the bin centers
-        x_edges, y_edges, z_edges = edges
-        x_centers = (x_edges[:-1] + x_edges[1:]) / 2
-        y_centers = (y_edges[:-1] + y_edges[1:]) / 2
-        z_centers = (z_edges[:-1] + z_edges[1:]) / 2
-        xx, yy, zz = np.meshgrid(x_centers, y_centers, z_centers, indexing='ij')
+    fig = go.Figure()
 
-        # Flatten and mask empty bins
-        hist_flat = hist.flatten()
-        mask = hist_flat > 0
+    for i, vecs in enumerate(directions):
+        # Round to voxel grid (e.g., 20x20x20)
+        res = 20
+        grid = ((vecs + 1) / 2 * res).astype(int)
+        grid = np.clip(grid, 0, res - 1)
 
-        x_plot = xx.flatten()[mask]
-        y_plot = yy.flatten()[mask]
-        z_plot = zz.flatten()[mask]
-        density = hist_flat[mask]
+        # Count frequencies
+        voxels = np.zeros((res, res, res))
+        for x, y, z in grid:
+            voxels[x, y, z] += 1
 
-        p = ax.scatter(x_plot, y_plot, z_plot, c=density, cmap=colors[i], s=20, alpha=0.5, label=labels[i])
+        # Normalize for color intensity
+        max_val = np.max(voxels)
+        xs, ys, zs, vals = [], [], [], []
+        for x in range(res):
+            for y in range(res):
+                for z in range(res):
+                    v = voxels[x, y, z]
+                    if v > 0:
+                        xs.append(x)
+                        ys.append(y)
+                        zs.append(z)
+                        vals.append(v / max_val)
 
-    ax.set_title(title)
-    ax.set_xlabel('X')
-    ax.set_ylabel('Y')
-    ax.set_zlabel('Z')
-    ax.legend()
-    plt.tight_layout()
-    plt.savefig(filename)
-    plt.close()
+        # Add a scatter3d plot for this axis
+
+        fig.add_trace(go.Scatter3d(
+            x=xs, y=ys, z=zs,
+            mode='markers',
+            marker=dict(
+                size=4,
+                color=vals,
+                colorscale=[[0, 'white'], [1, colors[i]]],
+                cmin=0, cmax=1,
+                opacity=0.3
+            ),
+            name=axis_labels[i]
+        ))
+
+    fig.update_layout(
+        scene=dict(
+            xaxis_title='X',
+            yaxis_title='Y',
+            zaxis_title='Z',
+        ),
+        title=title,
+        margin=dict(l=0, r=0, b=0, t=40),
+        legend=dict(x=0, y=1)
+    )
+
+    fig.write_html(filename)
+
 
 
 
