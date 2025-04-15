@@ -19,6 +19,8 @@ import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
 import random
+import e3nn
+import e3tools
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -360,7 +362,7 @@ def unnormalize_outputs(arr, means, stds):
     # arr is N by d
     # means is 1 x d, stds is 1 x d
     return (arr * stds) + means
-
+'''
 def qm9_regression_mae(outputs, targets, means, stds):
     means = means.to(outputs.device)[:,7:8]
     stds = stds.to(outputs.device)[:,7:8]
@@ -368,11 +370,18 @@ def qm9_regression_mae(outputs, targets, means, stds):
     unnorm_targets = unnormalize_outputs(targets, means, stds)
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
+'''
 # Data Preparation
 def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
     Converts data to padded batch format with mask.
     """
+
+    if dataset_type == "qm9_e3nn":
+        # second argument corresponds to the maximum radius, default is 5.0
+        # don't use bond_mask for now, see https://github.com/prescient-design/e3tools/blob/main/examples/train_qm9.py#L100
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        return data
     if dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask

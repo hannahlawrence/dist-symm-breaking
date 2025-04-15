@@ -533,7 +533,6 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
             checkpoint = torch.load(cfg.training.load_checkpoint_path)
             model.load_state_dict(checkpoint['model_state_dict'])
             optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
     criterion=criterion,  # e.g. cross entropy loss
