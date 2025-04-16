@@ -20,6 +20,10 @@ from e3nn import o3
 import e3tools
 import e3tools.nn
 
+# using torch.compile
+e3nn.set_optimization_defaults(jit_script_fx=False)
+torch.set_float32_matmul_precision("high")
+
 class MoleculeNet(nn.Module):
     def __init__(self, hidden_dim=64):
         super().__init__()
@@ -412,11 +416,12 @@ class E3ConvNet(nn.Module):
         self.sh = o3.SphericalHarmonics(
             irreps_out=self.irreps_sh, normalize=True, normalization="component"
         )
-        self.bonded_edge_attr_dim, self.radial_edge_attr_dim = (
-            self.edge_attr_dim // 2,
-            (self.edge_attr_dim + 1) // 2,
-        )
-        self.embed_bondedness = nn.Embedding(2, self.bonded_edge_attr_dim)
+        self.radial_edge_attr_dim = self.edge_attr_dim
+        #self.bonded_edge_attr_dim, self.radial_edge_attr_dim = (
+        #    self.edge_attr_dim // 2,
+        #    (self.edge_attr_dim + 1) // 2,
+        #)
+        #self.embed_bondedness = nn.Embedding(2, self.bonded_edge_attr_dim)
 
         self.atom_embedder = nn.Embedding(
             num_embeddings=num_atom_types,
@@ -475,7 +480,6 @@ class E3ConvNet(nn.Module):
         node_attr = self.initial_linear(node_attr)
         # Perform message passing.
         for layer in self.layers:
-            breakpoint()
             node_attr = layer(node_attr, edge_index, edge_attr, edge_sh)
 
         # Pool over nodes.

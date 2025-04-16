@@ -383,7 +383,6 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     if dataset_type == "qm9_e3nn":
         # second argument corresponds to the maximum radius, default is 5.0
         # don't use bond_mask for now, see https://github.com/prescient-design/e3tools/blob/main/examples/train_qm9.py#L100
-        breakpoint()
         ### something going wrong with this???
         data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
         return data

@@ -520,6 +520,9 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     # get model
     model = get_model(cfg.model)
+    # torch.compile enabled for e3nn
+    if "E3" in cfg.model.name:
+        model = torch.compile(model,fullgraph=True,dynamic=True)
     num_param = utils.count_parameters(model)
     print(f'Number of parameters in model: {num_param}')
 
