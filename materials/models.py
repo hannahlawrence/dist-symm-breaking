@@ -473,9 +473,9 @@ class E3ConvNet(nn.Module):
         # Compute node attributes.
         node_attr = self.atom_embedder(data["z"])
         node_attr = self.initial_linear(node_attr)
-
         # Perform message passing.
         for layer in self.layers:
+            breakpoint()
             node_attr = layer(node_attr, edge_index, edge_attr, edge_sh)
 
         # Pool over nodes.
