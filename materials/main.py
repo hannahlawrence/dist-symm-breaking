@@ -101,10 +101,10 @@ def get_dataset(cfg, dataset_dir):
     transform_operator = get_transform_operator(dataset_cfg)
 
     if 'qm9' in dset_name: # == 'qm9':
-        if dset_name == 'qm9':
-            base_dataset = QM9(root=dataset_dir)
-        else:
+        if 'local' in dset_name:
             base_dataset = EfficientLocalQM9(root=dataset_dir)
+        else:
+            base_dataset = QM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
         
         if 'canonicalize_method' in cfg.dataset.augment_args:
