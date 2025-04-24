@@ -164,6 +164,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
         torch.save(checkpoint, checkpoint_path)
 
+        # change this to save model + make symlinks periodically! based on a config, probably
+
     elapsed_time = (current_time - start_time)/60.0
     results['elapsed_time'] = elapsed_time
     

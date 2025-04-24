@@ -257,6 +257,13 @@ def plot_decision_boundary(model, dataloader, savename, resolution=200, title=No
     X = data.numpy() # dataset.data
     plt.scatter(X[:, 0], X[:, 1], c=data_preds, cmap=plt.cm.coolwarm, edgecolors='k')
 
+    theta = np.linspace(0, 2 * np.pi, 1000)
+    circle_x = np.cos(theta)
+    circle_y = np.sin(theta)
+
+    # Plot the circle as a smooth line
+    plt.plot(circle_x, circle_y, color='red', linewidth=2, label='Unit Circle')
+
     plt.xlabel("X-axis")
     plt.ylabel("Y-axis")
     if title is None:

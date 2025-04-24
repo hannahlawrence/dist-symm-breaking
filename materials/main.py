@@ -21,6 +21,7 @@ from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
 from torch.utils.data import Subset
+from pathlib import Path
 
 import utils 
 import models
@@ -45,10 +46,8 @@ def set_seed(seed=42):
         torch.cuda.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
 
-    # Python's built-in random module
     random.seed(seed)
 
-    # NumPy
     np.random.seed(seed)
 
     # CuDNN for deterministic behavior (optional)
@@ -88,7 +87,8 @@ def get_transform_operator(dataset_cfg):
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: (data, idx))
+        transform_operator = (lambda data, idx: (np.random.rand() * data))
+        # scale it by random unit vector? 
     return transform_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -128,7 +128,7 @@ def get_dataset(cfg, dataset_dir):
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
     
     elif dset_name == 'toycircle':
-        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base)
+        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
 
         if 'canonicalize_method' in cfg.dataset.augment_args:
             method = cfg.dataset.augment_args.canonicalize_method
@@ -174,11 +174,7 @@ def get_dataset(cfg, dataset_dir):
             print('Turning off test augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['test'])
     else:
-        #processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator)
         processed_dataset = base_dataset 
-        # ah, so label_operator is not applied to base_dataset I guess
-
-        # problem: augmented dataset has labels, otherwise it does not! 
 
     if dataset_cfg.task == 'detect_transform':
         transformed_class_balance = detection_args.transformed_class_balance 
@@ -235,7 +231,6 @@ def check_splits(train_indices, val_indices, test_indices):
 
 def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
 
-    #dataset_len = len(dataset)
     if dataset_cfg.split_args.use_full_dataset:
         train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop, random_state=random_state) 
     else:
@@ -249,9 +244,6 @@ def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
             random.seed(random_state)
             indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
             train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop, random_state=random_state)
-
-    # train_set = torch.utils.data.Subset(dataset, train_indices)
-    # test_set = torch.utils.data.Subset(dataset, test_indices)
 
     return train_indices, test_indices
 
@@ -533,6 +525,7 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
             checkpoint = torch.load(cfg.training.load_checkpoint_path)
             model.load_state_dict(checkpoint['model_state_dict'])
             optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            # this probably needs more to integrate to wandb for it to make sense?
 
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
@@ -549,7 +542,17 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     train_viz_function=train_viz_function)
 
     # make a symbolic link
-    os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
+    #os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
+
+    src = Path(train_results['checkpoint_path'])
+    dst = Path(os.path.join(save_dir, 'model.pt'))
+
+    # Remove existing destination if it exists
+    if dst.exists() or dst.is_symlink():
+        dst.unlink()
+
+    # Create new symlink
+    dst.symlink_to(src)
 
     results = {'train_results': train_results, 'config': cfg}
     results['num_param'] = num_param
