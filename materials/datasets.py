@@ -189,7 +189,6 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
 
         if self.label_operator is not None:
             data, label = self.label_operator(data)
-
         
         for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
@@ -396,13 +395,13 @@ class AugmentedMD17Dataset(MD17):
                 rot_to_apply = generate_random_quaternion()
             data = rotate_molecule(data, rot_to_apply)
 
-        label = (data.energy - self.means) / self.stds
+        label = (data.energy - self.means) / self.stds 
 
         return data, label
 
 # to edit
 class ToyCircleDataset(Dataset):
-    def __init__(self, root, num_samples=1000, radius=1.0, mode="random", regen=False):
+    def __init__(self, root, num_samples=1000, radius=1.0, mode="circle", regen=False):
         """
         Args:
             num_samples (int): Number of points to generate.
