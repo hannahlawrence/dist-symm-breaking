@@ -213,6 +213,17 @@ def canonicalize_toy_circle(data, method="unit"):
 
     else:
         raise ValueError(f"Unknown method: {method}")
+    
+
+
+def canonicalize_swiss_roll(data, idx, method=None):
+    if method == 'vanilla':
+        data[:, 2] = 0.0 # vanilla swiss roll
+    elif method == 'label':
+        data[:, 2] = idx.float() # z the same as label
+    else:
+        raise ValueError(f"Unknown method: {method}")
+    return data
 
 def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
     # the problem is that this function is not using the dataloader, which is unfortunately what it should do
@@ -511,6 +522,11 @@ def get_label_from_oc20_element(data, idx):
     return data, label
 
 def get_label_from_toy_circle_element(data):
+    label = data[1]
+    return data[0], label
+
+
+def get_label_from_swiss_roll_element(data):
     label = data[1]
     return data[0], label
 
