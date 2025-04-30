@@ -471,3 +471,121 @@ class ToyCircleDataset(Dataset):
         plt.legend()
         plt.title(f"Binary Classification Dataset ({self.mode} mode)")
         plt.show()
+
+
+class SwissRollDataset(Dataset):
+    def __init__(self, root, prob=1.0, z_relate_to_xy=True, max_r=0.1, num_samples=1000, regen=False):
+        """
+        Args:
+            root (str): path to save the data
+            prob (float): control the probability of flipping z value
+            z_relate_to_xy (bool): if True, flip z value based on radial distance; if False, flip z value randomly
+            max_r (float): the maximum radius of the swiss roll
+            num_samples (int): the number of points to sample from the swiss roll to construct the dataset
+            regen (bool): whether to resample data even if saved data exists
+        """
+        assert 0 <= prob <= 1
+        self.prob = prob
+        self.z_relate_to_xy = z_relate_to_xy
+        self.max_r = max_r
+        self.num_samples = num_samples
+        self.num_points = 100000
+
+        save_name = os.path.join(root, f'swiss_roll-prob_{prob}-z_relate_to_xy_{z_relate_to_xy}-num_samples_{num_samples}-max_r_{max_r}.pt')
+
+        if os.path.exists(save_name) and not regen:
+            loaded = torch.load(save_name)
+            self.data = loaded['data']
+            self.labels = loaded['labels']
+        else:
+            self.data, self.labels = self.generate_data()
+            self.save(save_name)
+
+    def generate_data(self, plot=True):
+        r = np.arange(0, self.max_r, self.max_r/self.num_points)[:self.num_points]
+        assert len(r) == self.num_points
+        
+        theta = 90 * np.pi * r
+        yy_1 = 10 * r * np.sin(theta)
+        xx_1 = 10 * r * np.cos(theta)
+        data_1 = np.stack((xx_1, yy_1, np.ones_like(xx_1) * 0), 1)
+
+        yy_2 = 10 * r * np.sin(theta + 3)
+        xx_2 = 10 * r * np.cos(theta + 3)
+        data_2 = np.stack((xx_2, yy_2, np.ones_like(xx_2) * 0), 1)
+
+        if self.z_relate_to_xy:
+            flip_r = self.prob * self.max_r
+            flip_idx = np.where(r >= flip_r)[0]
+            data_2[flip_idx, 2] = 1
+        else:
+            permutation = np.arange(len(r))
+            n_chunk = 100
+            chunks = np.split(permutation, n_chunk)
+            n_flip_chunk = int(n_chunk * self.prob)
+            if n_flip_chunk > 0:
+                selected_chunk_indices = np.random.choice(len(chunks), n_flip_chunk, replace=False)
+                selected_chunks = np.concatenate([chunks[i] for i in selected_chunk_indices])
+                data_2[selected_chunks, 2] = 1
+
+        data_1 = torch.tensor(data_1)
+        label_1 = torch.ones(data_1.shape[0]) * 0
+        data_2 = torch.tensor(data_2)
+        label_2 = torch.ones(data_2.shape[0]) * 1
+
+        
+        if plot:
+            fig = plt.figure(dpi=300, figsize=(5, 5))
+            plt.plot(data_1[:, 0], data_1[:, 1], 'o', color='orange', markersize=0.1)
+            plt.plot(data_2[:, 0], data_2[:, 1], 'o', color='blue', markersize=0.1)
+            plt.tight_layout()
+            plt.savefig("swiss_roll_2d.png")
+            plt.show()
+
+            fig = plt.figure(dpi=300)
+            ax = fig.add_subplot(111, projection='3d')
+            ax.scatter(data_1[:, 0], data_1[:, 1], data_1[:, 2], color='orange', s=0.1)
+            ax.scatter(data_2[:, 0], data_2[:, 1], data_2[:, 2], color='blue', s=0.1)
+            ax.set_xlabel('x')
+            ax.set_ylabel('y')
+            ax.set_zlabel('z')
+            ax.set_xticks(np.linspace(-self.max_r*10, self.max_r*10, 5))
+            ax.set_yticks(np.linspace(-self.max_r*10, self.max_r*10, 5))
+            ax.set_zticks([0, 1])
+            ax.set_xlim(-self.max_r*10, self.max_r*10)
+            ax.set_ylim(-self.max_r*10, self.max_r*10)
+            plt.tight_layout()
+            plt.savefig("swiss_roll_3d.png")
+            plt.show()
+
+
+        data = torch.cat([data_1, data_2], dim=0).float()
+        label = torch.cat([label_1, label_2], dim=0).long()
+
+        permutation = torch.tensor(np.random.permutation(data.shape[0]))
+        data = data[permutation]
+        label = label[permutation]
+
+        data = data[:self.num_samples]
+        label = label[:self.num_samples]
+        
+        return data, label
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, idx):
+        return self.data[idx], self.labels[idx]
+
+    def save(self, filename):
+        torch.save({"data": self.data, "labels": self.labels}, filename)
+
+    @staticmethod
+    def load(filename):
+        loaded = torch.load(filename)
+        dataset = SwissRollDataset.__new__(SwissRollDataset)
+        dataset.data = loaded["data"]
+        dataset.labels = loaded["labels"]
+        return dataset
+
+    
