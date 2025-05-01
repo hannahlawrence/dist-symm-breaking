@@ -21,11 +21,12 @@ from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
 from torch.utils.data import Subset
+from pathlib import Path
 
 import utils 
 import models
 from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN, SimpleNN
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -45,10 +46,8 @@ def set_seed(seed=42):
         torch.cuda.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
 
-    # Python's built-in random module
     random.seed(seed)
 
-    # NumPy
     np.random.seed(seed)
 
     # CuDNN for deterministic behavior (optional)
@@ -88,7 +87,11 @@ def get_transform_operator(dataset_cfg):
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: (data, idx))
+        transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1]))
+        # modified this - think it was wrong before actually
+    elif 'swissroll' in dset_name:
+        # TODO: add transform operator
+        transform_operator = None
     return transform_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -128,7 +131,7 @@ def get_dataset(cfg, dataset_dir):
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
     
     elif dset_name == 'toycircle':
-        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base)
+        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
 
         if 'canonicalize_method' in cfg.dataset.augment_args:
             method = cfg.dataset.augment_args.canonicalize_method
@@ -138,7 +141,12 @@ def get_dataset(cfg, dataset_dir):
         label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # see if this works
         # is label_operator only applied to the pipeline? where is it applied?
 
-    
+    elif dset_name == 'swissroll':
+        base_dataset = SwissRollDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, prob=cfg.dataset.prob, z_relate_to_xy=cfg.dataset.z_relate_to_xy, max_r=cfg.dataset.max_r, regen=cfg.dataset.regen)
+        if 'canonicalize_method' in cfg.dataset.augment_args:
+            method = cfg.dataset.augment_args.canonicalize_method
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
+        label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
     if dataset_cfg.task == 'detect_transform':
         label_operator = None
 
@@ -174,13 +182,9 @@ def get_dataset(cfg, dataset_dir):
             print('Turning off test augmentation')
             processed_dataset.turn_off_transforms(absolute_inds['test'])
     else:
-        #processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator)
         processed_dataset = base_dataset 
-        # ah, so label_operator is not applied to base_dataset I guess
 
-        # problem: augmented dataset has labels, otherwise it does not! 
-
-    if dataset_cfg.task == 'detect_transform':
+    if dataset_cfg.task == 'detect_transform' or dataset_cfg.task == 'detect_transform_y_dependent':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
     else:
@@ -200,11 +204,11 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
-        elif 'toycircle' in dset_name:
+        elif 'toycircle' in dset_name or 'swissroll' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
-    return dataset, criterion, aux_criteria, absolute_inds
+    return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
 def check_splits(train_indices, val_indices, test_indices):
     train_set = set(train_indices)
@@ -235,7 +239,6 @@ def check_splits(train_indices, val_indices, test_indices):
 
 def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
 
-    #dataset_len = len(dataset)
     if dataset_cfg.split_args.use_full_dataset:
         train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop, random_state=random_state) 
     else:
@@ -250,18 +253,11 @@ def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
             indices = random.sample(range(dataset_len), dataset_cfg.split_args.subset_size)
             train_indices, test_indices = train_test_split(indices, test_size=dataset_cfg.split_args.test_prop, random_state=random_state)
 
-    # train_set = torch.utils.data.Subset(dataset, train_indices)
-    # test_set = torch.utils.data.Subset(dataset, test_indices)
-
     return train_indices, test_indices
 
 def get_validation_inds(train_size, full_train_indices, dataset_cfg, random_state=0):
-    #train_size = len(train_set_full)
 
     train_indices, val_indices = train_test_split(range(train_size), test_size=dataset_cfg.split_args.validation_args.val_prop, random_state=random_state)
-
-    # train_set = torch.utils.data.Subset(train_set_full, train_indices)
-    # val_set = torch.utils.data.Subset(train_set_full, val_indices)
 
     absolute_train_indices = [full_train_indices[i] for i in train_indices]
     absolute_val_indices = [full_train_indices[i] for i in val_indices]
@@ -536,6 +532,8 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
             checkpoint = torch.load(cfg.training.load_checkpoint_path)
             model.load_state_dict(checkpoint['model_state_dict'])
             optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            # this probably needs more to integrate to wandb for it to make sense?
+
     train_results = train_model(model=model, 
     dataloaders=dataloaders, 
     criterion=criterion,  # e.g. cross entropy loss
@@ -551,7 +549,17 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     train_viz_function=train_viz_function)
 
     # make a symbolic link
-    os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
+    #os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
+
+    src = Path(train_results['checkpoint_path'])
+    dst = Path(os.path.join(save_dir, 'model.pt'))
+
+    # Remove existing destination if it exists
+    if dst.exists() or dst.is_symlink():
+        dst.unlink()
+
+    # Create new symlink
+    dst.symlink_to(src)
 
     results = {'train_results': train_results, 'config': cfg}
     results['num_param'] = num_param
@@ -598,7 +606,7 @@ def main(cfg):
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
     os.makedirs(dataset_dir, exist_ok=True)
-    dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+    dataset, criterion, aux_criteria, absolute_inds, label_operator = get_dataset(cfg, dataset_dir=dataset_dir)
 
     print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
     
