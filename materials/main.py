@@ -87,8 +87,8 @@ def get_transform_operator(dataset_cfg):
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: (np.random.rand() * data))
-        # scale it by random unit vector? 
+        transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1]))
+        # modified this - think it was wrong before actually
     return transform_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -129,6 +129,8 @@ def get_dataset(cfg, dataset_dir):
     
     elif dset_name == 'toycircle':
         base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
+
+        breakpoint()
 
         if 'canonicalize_method' in cfg.dataset.augment_args:
             method = cfg.dataset.augment_args.canonicalize_method
@@ -176,7 +178,7 @@ def get_dataset(cfg, dataset_dir):
     else:
         processed_dataset = base_dataset 
 
-    if dataset_cfg.task == 'detect_transform':
+    if dataset_cfg.task == 'detect_transform' or dataset_cfg.task == 'detect_transform_y_dependent':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
     else:
@@ -200,7 +202,7 @@ def get_dataset(cfg, dataset_dir):
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
-    return dataset, criterion, aux_criteria, absolute_inds
+    return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
 def check_splits(train_indices, val_indices, test_indices):
     train_set = set(train_indices)
@@ -248,12 +250,8 @@ def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
     return train_indices, test_indices
 
 def get_validation_inds(train_size, full_train_indices, dataset_cfg, random_state=0):
-    #train_size = len(train_set_full)
 
     train_indices, val_indices = train_test_split(range(train_size), test_size=dataset_cfg.split_args.validation_args.val_prop, random_state=random_state)
-
-    # train_set = torch.utils.data.Subset(train_set_full, train_indices)
-    # val_set = torch.utils.data.Subset(train_set_full, val_indices)
 
     absolute_train_indices = [full_train_indices[i] for i in train_indices]
     absolute_val_indices = [full_train_indices[i] for i in val_indices]
@@ -599,7 +597,7 @@ def main(cfg):
     if data_dir not in cfg.dataset:
         dataset_dir = os.path.join(data_dir, cfg.dataset.directory_name)
     os.makedirs(dataset_dir, exist_ok=True)
-    dataset, criterion, aux_criteria, absolute_inds = get_dataset(cfg, dataset_dir=dataset_dir)
+    dataset, criterion, aux_criteria, absolute_inds, label_operator = get_dataset(cfg, dataset_dir=dataset_dir)
 
     print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
     
