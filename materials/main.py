@@ -26,7 +26,7 @@ from pathlib import Path
 import utils 
 import models
 from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN, SimpleNN
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -89,6 +89,9 @@ def get_transform_operator(dataset_cfg):
     elif 'toycircle' in dset_name:
         transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1]))
         # modified this - think it was wrong before actually
+    elif 'swissroll' in dset_name:
+        # TODO: add transform operator
+        transform_operator = None
     return transform_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -140,7 +143,12 @@ def get_dataset(cfg, dataset_dir):
         label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # see if this works
         # is label_operator only applied to the pipeline? where is it applied?
 
-    
+    elif dset_name == 'swissroll':
+        base_dataset = SwissRollDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, prob=cfg.dataset.prob, z_relate_to_xy=cfg.dataset.z_relate_to_xy, max_r=cfg.dataset.max_r, regen=cfg.dataset.regen)
+        if 'canonicalize_method' in cfg.dataset.augment_args:
+            method = cfg.dataset.augment_args.canonicalize_method
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
+        label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
     if dataset_cfg.task == 'detect_transform':
         label_operator = None
 
@@ -198,7 +206,7 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
-        elif 'toycircle' in dset_name:
+        elif 'toycircle' in dset_name or 'swissroll' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
