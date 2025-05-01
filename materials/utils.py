@@ -313,9 +313,9 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
     elif 'GNN' in str(type(model)):
         ### note data.z should probably be one hot encoded
         data.x = torch.cat([data.x,data.pos], dim=1)
-        outputs = model(data.x,data.edge_index,data.edge_attr,data.batch)
+        outputs = model(data.x, data.edge_index, data.edge_attr, data.batch)
     else:
-        outputs = model(data)
+        outputs = model(data) # does data include label, or not? 
     return outputs
 
 def normalize_outputs(arr, means, stds):
@@ -375,6 +375,7 @@ def qm9_regression_mae(outputs, targets, means, stds):
     unnorm_targets = unnormalize_outputs(targets, means, stds)
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
+
 # Data Preparation
 def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
