@@ -1,4 +1,4 @@
-epochs: 20
+epochs: 200
 learning_rate: 0.01
 #  optimizer: "adam"
 batch_size: 32
@@ -8,3 +8,4 @@ verbose: True
 use_wandb: True
 split_seed: 0 # for determining train/val/test split
 training_seed: 0 # for randomness from training
+load_checkpoint_dir: None

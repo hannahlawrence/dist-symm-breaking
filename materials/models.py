@@ -492,3 +492,17 @@ class E3ConvNet(nn.Module):
 
         global_attr = self.output_head(global_attr)
         return global_attr
+    
+
+class NN_swiss_roll(nn.Module):
+    def __init__(self, in_dim=3, hidden_dim=128, output_dim=2):
+        super(NN_swiss_roll, self).__init__()
+        self.fc1 = torch.nn.Linear(in_dim, hidden_dim)
+        self.fc2 = torch.nn.Linear(hidden_dim, hidden_dim)
+        self.fc3 = torch.nn.Linear(hidden_dim, output_dim)
+    
+    def forward(self, x):
+        x = torch.relu(self.fc1(x))
+        x = torch.relu(self.fc2(x))
+        x = self.fc3(x)
+        return x

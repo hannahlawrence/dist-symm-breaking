@@ -215,6 +215,17 @@ def canonicalize_toy_circle(data, method="unit"):
 
     else:
         raise ValueError(f"Unknown method: {method}")
+    
+
+
+def canonicalize_swiss_roll(data, idx, method=None):
+    if method == 'vanilla':
+        data[:, 2] = 0.0 # vanilla swiss roll
+    elif method == 'label':
+        data[:, 2] = idx.float() # z the same as label
+    else:
+        raise ValueError(f"Unknown method: {method}")
+    return data
 
 def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
     # the problem is that this function is not using the dataloader, which is unfortunately what it should do
@@ -258,6 +269,13 @@ def plot_decision_boundary(model, dataloader, savename, resolution=200, title=No
     # Plot dataset points colored by predicted labels
     X = data.numpy() # dataset.data
     plt.scatter(X[:, 0], X[:, 1], c=data_preds, cmap=plt.cm.coolwarm, edgecolors='k')
+
+    theta = np.linspace(0, 2 * np.pi, 1000)
+    circle_x = np.cos(theta)
+    circle_y = np.sin(theta)
+
+    # Plot the circle as a smooth line
+    plt.plot(circle_x, circle_y, color='red', linewidth=2, label='Unit Circle')
 
     plt.xlabel("X-axis")
     plt.ylabel("Y-axis")
@@ -313,7 +331,7 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
         data = preprocess(data,dataset_type=dataset_type)
         outputs = model(data)
     else:
-        outputs = model(data)
+        outputs = model(data) # does data include label, or not? 
     return outputs
 
 def normalize_outputs(arr, means, stds):
@@ -374,6 +392,7 @@ def qm9_regression_mae(outputs, targets, means, stds):
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
 '''
+
 # Data Preparation
 def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
@@ -517,6 +536,11 @@ def get_label_from_oc20_element(data, idx):
     return data, label
 
 def get_label_from_toy_circle_element(data):
+    label = data[1]
+    return data[0], label
+
+
+def get_label_from_swiss_roll_element(data):
     label = data[1]
     return data[0], label
 
