@@ -25,7 +25,6 @@ from pathlib import Path
 
 import utils 
 import models
-from models import MoleculeNetWithPositions, EquivariantMPNN, TransformerModel, CustomMLP, MoleculeGNN, SimpleNN
 from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
@@ -79,6 +78,22 @@ def get_fixed_quaternions():
     return fixed_quaternions
 
 def get_transform_operator(dataset_cfg):
+    """
+    Returns a transformation operator function based on the dataset configuration.
+
+    The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`.
+
+    Parameters:
+        dataset_cfg (Namespace or dict-like): Configuration object containing at least the attribute `name` to identify the dataset. May also include the attribute `randomized_transform` (bool) to control stochastic transformations.
+
+    Returns:
+        Callable or None: A function (data, idx) -> transformed_data, or None if the dataset is unrecognized or not yet supported (e.g., for 'swissroll').
+
+    Notes:
+        - For QM9, MD17, and OC20 datasets, returns either a randomized or memoized rotation using fixed quaternions.
+        - For ToyCircle dataset, returns a lambda applying a random scaling to the first element.
+        - For SwissRoll dataset, returns None (transform not implemented).
+    """
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
     if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
@@ -88,11 +103,94 @@ def get_transform_operator(dataset_cfg):
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
         transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1]))
-        # modified this - think it was wrong before actually
     elif 'swissroll' in dset_name:
         # TODO: add transform operator
         transform_operator = None
     return transform_operator
+
+def get_label_operator(dataset_cfg, base_dataset):
+    """
+    Returns a labeling operator function based on the dataset configuration and base dataset.
+
+    The returned operator standardizes access to labels for various datasets. It accepts a dataset element—which may be a data object or a (data, label) pair, depending on the dataset—and returns a tuple (data, label), where `label` is extracted or computed according to the dataset-specific logic.
+
+    Parameters:
+        dataset_cfg (Namespace or dict-like): Configuration object containing at least
+            the attribute `name` to identify the dataset.
+        base_dataset (Dataset-like): The dataset instance used to compute dataset-specific
+            statistics (e.g., mean and standard deviation for normalization), if needed.
+
+    Returns:
+        Callable: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label).
+
+    Notes:
+        - For QM9 and MD17 datasets, the label is normalized using dataset-specific mean and std values.
+        - For OC20, the label operator may depend on both the data and its index.
+        - For ToyCircle and SwissRoll datasets, the label is extracted from the data using utility functions.
+    """
+    dset_name = dataset_cfg.name 
+    if 'qm9' in dset_name:
+        means, stds = utils.get_qm9_means_stds(base_dataset)
+        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
+    elif dset_name == 'md17':
+        means, stds = utils.get_md17_means_stds(base_dataset)
+        label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    elif dset_name == 'oc20':
+        ### TODO: fix this, implementation is currently hacky
+        #means, stds = utils.get_oc20_means_stds(base_dataset)
+        label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
+    elif 'toycircle' in dset_name:
+        label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # TODO: fix this to be consistent, include idx
+    elif 'swissroll' in dset_name:
+        label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
+
+    return label_operator
+
+def get_canonicalize_operator(dataset_cfg):
+    """
+    Returns a canonicalization operator function based on the dataset configuration.
+
+    The canonicalization operator applies a dataset-specific group transformation to
+    bring the input data into a canonical form. This is typically used to reduce
+    equivariant variability or standardize representation across samples.
+
+    Parameters:
+        dataset_cfg (Namespace or dict-like): Configuration object that must include the
+            attribute `name` to identify the dataset. May also include `augment_args.canonicalize_method`
+            to control the canonicalization strategy.
+
+    Returns:
+        Callable or None: A function (data, idx) -> canonicalized_data, or None if canonicalization
+        is not supported for the given dataset.
+
+    Notes:
+        - For QM9, molecules are canonicalized using a method such as 'closest' (default).
+        - For ToyCircle, the canonicalization method defaults to 'unit' unless specified otherwise.
+        - For SwissRoll, canonicalization is supported and may use a specified method.
+        - For MD17 and OC20 datasets, canonicalization is not currently implemented (returns None).
+    """
+    dset_name = dataset_cfg.name 
+    if 'qm9' in dset_name: 
+        if 'canonicalize_method' in dataset_cfg.augment_args:
+            method = dataset_cfg.augment_args.canonicalize_method
+        else:
+            method = 'closest'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
+    elif dset_name == 'md17':
+        canonicalize_operator = None    
+    elif dset_name == 'oc20':
+        canonicalize_operator = None
+    elif dset_name == 'toycircle':
+        if 'canonicalize_method' in dataset_cfg.augment_args:
+            method = dataset_cfg.augment_args.canonicalize_method
+        else:
+            method = 'unit'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_toy_circle(data, method=method))
+    elif dset_name == 'swissroll':
+        if 'canonicalize_method' in dataset_cfg.augment_args:
+            method = dataset_cfg.augment_args.canonicalize_method
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
+    return canonicalize_operator
 
 def get_dataset(cfg, dataset_dir):
     dataset_cfg = cfg.dataset
@@ -103,61 +201,35 @@ def get_dataset(cfg, dataset_dir):
 
     transform_operator = get_transform_operator(dataset_cfg)
 
-    if 'qm9' in dset_name: # == 'qm9':
+    if 'qm9' in dset_name: 
         if dset_name == 'qm9':
             base_dataset = QM9(root=dataset_dir)
         else:
             base_dataset = EfficientLocalQM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
-        
-        if 'canonicalize_method' in cfg.dataset.augment_args:
-            method = cfg.dataset.augment_args.canonicalize_method
-        else:
-            method = 'closest'
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
-        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
-        means, stds = utils.get_md17_means_stds(base_dataset)
-
-        # canonicalize_operator = # TO FILL OUT (not as important)
-        label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
-    
     elif dset_name == 'oc20':
         from fairchem.core.datasets import LmdbDataset
         base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
-        ### TODO: fix this, implementation is currently hacky
-        #means, stds = utils.get_oc20_means_stds(base_dataset)
-        label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
-    
     elif dset_name == 'toycircle':
         base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
-
-        breakpoint()
-
-        if 'canonicalize_method' in cfg.dataset.augment_args:
-            method = cfg.dataset.augment_args.canonicalize_method
-        else:
-            method = 'unit'
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_toy_circle(data, method=method))
-        label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # see if this works
-        # is label_operator only applied to the pipeline? where is it applied?
-
     elif dset_name == 'swissroll':
         base_dataset = SwissRollDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, prob=cfg.dataset.prob, z_relate_to_xy=cfg.dataset.z_relate_to_xy, max_r=cfg.dataset.max_r, regen=cfg.dataset.regen)
-        if 'canonicalize_method' in cfg.dataset.augment_args:
-            method = cfg.dataset.augment_args.canonicalize_method
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
-        label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
-    if dataset_cfg.task == 'detect_transform':
-        label_operator = None
 
-    # get indices
+    label_operator = get_label_operator(dataset_cfg, base_dataset)
+    canonicalize_operator = get_canonicalize_operator(dataset_cfg)
+        
+    # if dataset_cfg.task == 'detect_transform': # not sure if this is needed? try commenting out
+    #     label_operator = None
+
+    # get train/test indices
     full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
+
+    # furthermore split train into train/validation
     absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
-    # turn off base_dataset transforms as needed
 
     if augment_args.do_augment:
         transform_list = []
@@ -174,15 +246,11 @@ def get_dataset(cfg, dataset_dir):
         if transform_first and len(transform_list) == 2:
             transform_list.reverse()
 
-        if not augment_args.train:
-            print('Turning off train augmentation')
-            processed_dataset.turn_off_transforms(absolute_inds['train'])
-        if not augment_args.val:
-            print('Turning off val augmentation')
-            processed_dataset.turn_off_transforms(absolute_inds['val'])
-        if not augment_args.test:
-            print('Turning off test augmentation')
-            processed_dataset.turn_off_transforms(absolute_inds['test'])
+        # turn off base_dataset transforms as needed
+        for split in ['train', 'val', 'test']:
+            if not getattr(augment_args, split):
+                print(f'Turning off {split} augmentation')
+                processed_dataset.turn_off_transforms(absolute_inds[split])
     else:
         processed_dataset = base_dataset 
 
