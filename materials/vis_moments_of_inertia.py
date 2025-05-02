@@ -330,18 +330,21 @@ def plot_3d_voxel_histogram(all_vecs, title, filename = "moment_3d_dist.html"):
 
         # Add a scatter3d plot for this axis
 
-        fig.add_trace(go.Scatter3d(
-            x=xs, y=ys, z=zs,
-            mode='markers',
-            marker=dict(
-                size=4,
-                color=vals,
-                colorscale=[[0, 'white'], [1, colors[i]]],
-                cmin=0, cmax=1,
-                opacity=0.3
-            ),
-            name=axis_labels[i]
-        ))
+        # Define opacity buckets
+        opacity_bins = np.linspace(0, 1, 10)
+        vals = np.asarray(vals)
+        for j in range(1, len(opacity_bins)):
+            mask = (vals >= opacity_bins[j-1]) & (vals < opacity_bins[j])
+            fig.add_trace(go.Scatter3d(
+                x=xs[mask], y=ys[mask], z=zs[mask],
+                mode='markers',
+                marker=dict(
+                    size=4,
+                    color=colors[i],  # solid color
+                    opacity=opacity_bins[j]
+                ),
+                showlegend=False
+            ))
 
     fig.update_layout(
         scene=dict(
@@ -420,7 +423,7 @@ def main(dataset="QM9"):
         all_components = []
         all_vecs = []
         for x,m in zip(all_pos,all_masses):
-            I_comp, I_vec = compute_moments_of_inertia(x,m,normalize_by_mass=True)
+            I_comp, I_vec = compute_moments_of_inertia(x,m,normalize_by_mass=False)
             all_components.append(I_comp)
             all_vecs.append(I_vec)
         
