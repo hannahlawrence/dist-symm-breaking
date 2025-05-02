@@ -202,10 +202,10 @@ def get_dataset(cfg, dataset_dir):
     transform_operator = get_transform_operator(dataset_cfg)
 
     if 'qm9' in dset_name: 
-        if dset_name == 'qm9':
-            base_dataset = QM9(root=dataset_dir)
-        else:
+        if 'local' in dset_name:
             base_dataset = EfficientLocalQM9(root=dataset_dir)
+        else:
+            base_dataset = QM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset)
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
@@ -421,34 +421,11 @@ def get_distance_func(cfg, separate_by_label=True):
 
     return dist_func
 
-# loader_0_parallel = DataLoader(dataset_0, batch_size=batch_size, shuffle=False)
-# loader_1_parallel = DataLoader(dataset_1, batch_size=batch_size, shuffle=False)
-
-# iter_0_parallel = iter(loader_0_parallel)
-# iter_1_parallel = iter(loader_1_parallel)
-
-# for i in range(Sample_batches):
-#         try:
-#             pos0, mask0 = utils.preprocess(next(iter_0_parallel)[0], dataset_type="qm9_mmd")
-#             pos1, mask1 = utils.preprocess(next(iter_1_parallel)[0], dataset_type="qm9_mmd")
-#         except StopIteration:
-#             break
-
-# for kernel_name, kernel_func in kernels_parallel.items():
-#                 # start_time = time.time()
-#                 mmd = compute_mmd(pos0, pos1, mask0, mask1, kernel_func)
-#                 # end_time = time.time()
-#                 # print(f'Batch {i+1}, {kernel_name}: {mmd}, Time: {end_time - start_time} seconds')
-#                 # print(f'Batch {i+1}, {kernel_name}: {mmd}')
-#                 mmd_results[kernel_name].append(mmd)
-
 def compute_p_value(datasets, cfg, save_dir, criterion, aux_criteria):
     # datasets have 'train', 'val', 'test'
     # datasets are assumed to be Subset objects, for MetaDetectionDataset objects!!!!
 
     # criterion and aux_criteria are not used for baseline methods
-    
-    # WAIT we need a dataloader that is just augmentations, I guess can make that one separately? hrm 
 
     # distance_func takes as input two batches and outputs a distance
 
@@ -586,6 +563,9 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     # get model
     model = get_model(cfg.model)
+    # torch.compile enabled for e3nn
+    if "E3" in cfg.model.name:
+        model = torch.compile(model,fullgraph=True,dynamic=True)
     num_param = utils.count_parameters(model)
     print(f'Number of parameters in model: {num_param}')
 

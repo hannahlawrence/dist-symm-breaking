@@ -1,6 +1,6 @@
 defaults:
-  - dataset: qm9_detection
-  - model: transformer
+  - dataset: qm9_regression
+  - model: e3convnet
   - training: default_training
   - pvalue: default_pvalue
   - _self_
