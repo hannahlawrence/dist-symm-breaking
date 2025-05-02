@@ -254,9 +254,15 @@ def get_dataset(cfg, dataset_dir):
     else:
         processed_dataset = base_dataset 
 
-    if dataset_cfg.task == 'detect_transform' or dataset_cfg.task == 'detect_transform_y_dependent':
+    if dataset_cfg.task == 'detect_transform':# or dataset_cfg.task == 'detect_transform_y_dependent':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+    elif dataset.cfg.task == 'detect_transform_y_dependent':
+        #### note, this should eventually be integrated into the MetaDetectionDataset class ####
+        mismatch_fraction = detection_args.mismatch_fraction
+        #### Need a separate config for the model
+
+        
     else:
         dataset = processed_dataset
 
