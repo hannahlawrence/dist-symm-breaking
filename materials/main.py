@@ -37,6 +37,7 @@ import wandb
 from datetime import datetime
 import pandas as pd
 from ctypes import cdll
+from argparse import Namespace
 
 def set_seed(seed=42):
     # PyTorch
@@ -257,9 +258,9 @@ def get_dataset(cfg, dataset_dir):
     if dataset_cfg.task == 'detect_transform':# or dataset_cfg.task == 'detect_transform_y_dependent':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
-    elif dataset.cfg.task == 'detect_transform_y_dependent':
+    #if dataset.cfg.task == 'detect_transform_y_dependent':
         #### note, this should eventually be integrated into the MetaDetectionDataset class ####
-        mismatch_fraction = detection_args.mismatch_fraction
+    #    mismatch_fraction = detection_args.mismatch_fraction
         #### Need a separate config for the model
 
         
@@ -361,9 +362,14 @@ def get_loaders(datasets, batch_size, num_workers, dataset_type):
     return dataloaders
 
 def get_model(model_cfg):
-
     model_class = getattr(models, model_cfg.name)
-    model = model_class(**model_cfg.model_args)
+    if model_cfg.name == 'Graphormer3D':
+        # TODO change this to match other models
+        args = Namespace()
+        models.graphormer_base_architecture(args)
+        model = model_class(args)
+    else:
+        model = model_class(**model_cfg.model_args)
     return model.to(device)
 
 def get_distance_func(cfg, separate_by_label=True):

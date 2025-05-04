@@ -351,6 +351,11 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
     elif 'E3' in str(type(model)):
         data = preprocess(data,dataset_type=dataset_type)
         outputs = model(data)
+    elif 'Graphormer' in str(type(model)):
+        x,mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol)
+        atoms = x[:,:,0]
+        pos = x[:,:,1:]
+        outputs = model(atoms.long(),pos,mask)  # Forward pass
     else:
         outputs = model(data) # does data include label, or not? 
     return outputs
