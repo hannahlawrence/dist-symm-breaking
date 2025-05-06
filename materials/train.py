@@ -11,6 +11,7 @@ import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9
 from torch_geometric.loader import DataLoader
+import torch_geometric
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -36,11 +37,8 @@ def is_iterable_but_not_tensor(obj):
     return isinstance(obj, Iterable) and not isinstance(obj, torch.Tensor)
 
 def send_to_device(elt, device):
-    # try:
-    #     return elt.to(device)
-    # except:
-    #     return [e.to(device) for e in elt]
-    
+    # If the element is a DataBatch (or a Data object), move all of its tensors to the device
+    ## @Hannah modifying this to handle DataBatch
     if isinstance(elt, torch_geometric.data.Data):
         return elt.to(device)
     elif isinstance(elt, list) or isinstance(elt, tuple):
