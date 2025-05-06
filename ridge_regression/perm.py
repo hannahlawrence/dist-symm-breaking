@@ -4,12 +4,8 @@ import seaborn as sns, matplotlib.pyplot as plt
 from tqdm import trange, tqdm
 from itertools import permutations
 
-def P_vec(x):
-    return 1/2 * x + 1/2 * np.flip(x,axis=-1)
-
-def P_mat(M):
-    return 1/2 * M + 1/2 * np.flip(np.flip(M, axis=-1), axis=0)
-
+# Projector object for permutation group. The vec(x) method projects vectos,
+# and the mat(M) method projects matrices as linear maps (to be equivariant).
 class Proj:
     def __init__(self, d):
         self.d = d
@@ -24,6 +20,8 @@ class Proj:
         s = M.sum() - t
         return t/d*np.eye(d) + s/(d*(d-1))*(np.ones((d,d)) - np.eye(d))
 
+# Return the X-conditional bias and variance terms in the decomposition of
+# excess risk, for a single random sample of data X and noise epsilon.
 def single_trial(n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
     theta = np.ones(d)
     v_inv = np.ones(d)
@@ -58,6 +56,9 @@ def single_trial(n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
 
     return bias, var
 
+# Run num_trials experiments for the same setting, and return the mean and std
+# of excess risk, the bias term, and the variance term. (The latter two are
+# correlated for finite n, which is why we also report the stats for the sum.)
 def experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
     biases = np.zeros(num_trials)
     variances = np.zeros(num_trials)
@@ -74,6 +75,8 @@ def experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=None, verbo
         print(f"var = {np.mean(variances)}\t± {np.std(variances)}")
     return np.mean(risks), np.std(risks), np.mean(biases), np.std(biases), np.mean(variances), np.std(variances)
 
+# Perform experiments (see above) for each value of n from n_min to n_max,
+# and plot the results in 3 subplots (in the first axis of pyplot's subplots).
 def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=None, label=None):
     risks = np.zeros(n_max - n_min + 1)
     risk_stds = np.zeros(n_max - n_min + 1)
@@ -83,7 +86,8 @@ def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=Non
     var_stds = np.zeros(n_max - n_min + 1)
     for delta_n in trange(n_max - n_min + 1, leave=True):
         n = n_min + delta_n
-        r, r_std, b, b_std, v, v_std = experiment(num_trials, n, d, a, b, sigma, lamb, augment, P)
+        r, r_std, b, b_std, v, v_std = experiment(num_trials, n, d, a, b,
+                sigma, lamb, augment, P)
         risks[delta_n] = r
         risk_stds[delta_n] = r_std
         biases[delta_n] = b
@@ -91,33 +95,36 @@ def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=Non
         variances[delta_n] = v
         var_stds[delta_n] = v_std
     plt.subplot(131)
-    plt.errorbar(np.arange(n_min, n_max+1), risks, yerr=risk_stds, alpha=0.9, label=label)
+    plt.errorbar(np.arange(n_min, n_max+1), risks, yerr=risk_stds,
+            alpha=0.9, label=label)
     plt.subplot(132)
-    plt.errorbar(np.arange(n_min, n_max+1), biases, yerr=bias_stds, alpha=0.9, label=label)
+    plt.errorbar(np.arange(n_min, n_max+1), biases, yerr=bias_stds,
+            alpha=0.9, label=label)
     plt.subplot(133)
-    plt.errorbar(np.arange(n_min, n_max+1), variances, yerr=var_stds, alpha=0.9, label=label)
+    plt.errorbar(np.arange(n_min, n_max+1), variances, yerr=var_stds,
+            alpha=0.9, label=label)
 
 if __name__ == '__main__':
-    num_trials = 10000
-    n_min = 4
-    n_max = 100
-    d = 30
-    a = 0.001
-    b = 10
-    sigma = 1
-    lamb = 0.01
+    num_trials = 10000  # number of random X, epsilon trials per experiment
+    n_min = 4           # minimum number of samples in experiments
+    n_max = 100         # maximum ...
+    d = 30              # dimension of inputs/covariates
+    a = 0.001           # scaling of invariant component of covariance (all ones) 
+    b = 10              # scaling of non-invariant component (1, 0, ... 0)
+    sigma = 1           # noise scale
+    lamb = 0.01         # ridge/regularization parameter
 
-    P = Proj(d)
-
+    P = Proj(d)         # Projector onto invariants (see above)
     plt.figure()
-
     print("Vanilla Ridge")
     #experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=P)
-    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=P, label="vanilla")
+    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb,
+            augment=False, P=P, label="vanilla")
     print()
 
     print("Augmented Ridge")
-    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=True, P=P, label="augmented")
+    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb,
+            augment=True, P=P, label="augmented")
     #experiment(num_trials, n, d, a, b, sigma, lamb, augment=True, P=P)
 
     plt.subplot(131)
