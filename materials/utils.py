@@ -365,6 +365,13 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
         outputs = model(data) # does data include label, or not? 
     return outputs
 
+def ignore_qm9_weird_molecules(base_dataset):
+    '''
+    Filters out molecules that are not physical in the QM9 dataset. 
+    '''
+    ### TODO implement this function
+    return NotImplementedError("This function is not implemented yet.")
+
 def normalize_outputs(arr, means, stds):
     # arr is N by d
     # means is 1 x d, stds is 1 x d

@@ -11,6 +11,7 @@ import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9
 from torch_geometric.loader import DataLoader
+import torch_geometric
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree, to_dense_batch
 import numpy as np
@@ -36,11 +37,15 @@ def is_iterable_but_not_tensor(obj):
     return isinstance(obj, Iterable) and not isinstance(obj, torch.Tensor)
 
 def send_to_device(elt, device):
-    # currently doesn't handle recursive lists of tensors, but could be extended
-    if is_iterable_but_not_tensor(elt):
-        return [e.to(device) for e in elt]
-    else:
+    # If the element is a DataBatch (or a Data object), move all of its tensors to the device
+    ## @Hannah modifying this to handle DataBatch
+    if isinstance(elt, torch_geometric.data.Data):
         return elt.to(device)
+    elif isinstance(elt, list) or isinstance(elt, tuple):
+        # Recursively handle lists or tuples of DataBatch or tensors
+        return type(elt)(send_to_device(e, device) for e in elt)
+    else:
+        return elt.to(device) if isinstance(elt, torch.Tensor) else elt
 
 def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None):
     # criterion is loss for backprop
