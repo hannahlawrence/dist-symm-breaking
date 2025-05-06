@@ -213,8 +213,14 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
 
             if dataset_cfg.task == "task_dependent": # then canon_model should not be None
-                cx, y = apply_canon_to_pair(canon_model, data)
-                data = smush_for_MLP([cx, y])
+                # actually this behavior should vary depending on if it's the direct prediction setting or not??
+                # check whether MetaPairAugmentedDataset comes up
+                if dataset_cfg.task_dependent_args.binary_detection:
+                    cx, y = apply_canon_to_pair(canon_model, data)
+                    data = smush_for_MLP([cx, y])
+                else:
+                    # apply canon just to x
+                    data = apply_canon_just_to_data(canon_model, data)
 
             outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol)
 
