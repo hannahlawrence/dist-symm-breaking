@@ -20,18 +20,29 @@ from sklearn.model_selection import train_test_split
 import time
 
 import utils 
-from utils import new_empty_dict
+from utils import new_empty_dict, apply_canon_to_pair, smush_for_MLP
 from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset, MetaAugmentedDataset, MetaDetectionDataset
 import os
 import wandb
 from collections import defaultdict
+from collections.abc import Iterable
 
 # Set random seed for reproducibility
 # torch.manual_seed(42)
 def last_two_levels(path):
     return os.path.join(*os.path.normpath(path).split(os.sep)[-2:])
 
-def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None):
+def is_iterable_but_not_tensor(obj):
+    return isinstance(obj, Iterable) and not isinstance(obj, torch.Tensor)
+
+def send_to_device(elt, device):
+    # currently doesn't handle recursive lists of tensors, but could be extended
+    if is_iterable_but_not_tensor(elt):
+        return [e.to(device) for e in elt]
+    else:
+        return elt.to(device)
+
+def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
@@ -48,10 +59,16 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         model.train()
         for batch in dataloaders['train']:
             data, expected = batch
-            data, expected = data.to(device), expected.to(device)
+            data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
             optimizer.zero_grad()
 
-            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type,filter_mol=filter_mol)
+
+            if dataset_cfg.task == "task_dependent": # then canon_model should not be None
+                cx, y = apply_canon_to_pair(canon_model, data)
+                data = smush_for_MLP([cx, y])
+
+            outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
+            
             loss = criterion(outputs, expected) 
 
             loss.backward()
@@ -67,7 +84,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         # Evaluate model
                     
         if 'val' in dataloaders.keys():
-            epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+            epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             val_losses.append(epoch_val_loss)
 
             if train_viz_function is not None:
@@ -76,7 +93,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             epoch_val_loss, epoch_val_criteria = 0, defaultdict(lambda: [0])
 
         if 'test' in dataloaders.keys():
-            epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose)
+            epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             test_losses.append(epoch_test_loss)
         else:
             epoch_test_loss, epoch_test_criteria = None, None
@@ -171,7 +188,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     
     return results
 
-def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, device=torch.device('cpu'), verbose=True):
+def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, device=torch.device('cpu'), verbose=True, canon_model=None):
     # validation
     model.eval()
     dataset_type = dataset_cfg.name
@@ -182,8 +199,13 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
     with torch.no_grad():
         for batch in val_loader:
             data, expected = batch
-            data, expected = data.to(device), expected.to(device)
-            outputs = utils.apply_fwd_pass(model, data, dataset_type=dataset_type, filter_mol=filter_mol)
+            data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
+
+            if dataset_cfg.task == "task_dependent": # then canon_model should not be None
+                cx, y = apply_canon_to_pair(canon_model, data)
+                data = smush_for_MLP([cx, y])
+
+            outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol)
 
             for ac_name, aux_criterion in aux_criteria.items():
                 epoch_val_criteria[ac_name] += aux_criterion(outputs, expected)

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -53,9 +53,6 @@ def set_seed(seed=42):
     # torch.backends.cudnn.deterministic = True
     # torch.backends.cudnn.benchmark = False
 
-# Set the seed at the beginning of your code
-set_seed(42) 
-
 libcudart = cdll.LoadLibrary('libcudart.so')
 
 if torch.cuda.is_available():
@@ -81,7 +78,7 @@ def get_transform_operator(dataset_cfg):
     """
     Returns a transformation operator function based on the dataset configuration.
 
-    The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`.
+    The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`. We do not assume that the label is given to the transform operator!
 
     Parameters:
         dataset_cfg (Namespace or dict-like): Configuration object containing at least the attribute `name` to identify the dataset. May also include the attribute `randomized_transform` (bool) to control stochastic transformations.
@@ -102,7 +99,7 @@ def get_transform_operator(dataset_cfg):
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1]))
+        transform_operator = (lambda data, idx: np.random.rand() * data) #, data[1]))
     elif 'swissroll' in dset_name:
         # TODO: add transform operator
         transform_operator = None
@@ -232,6 +229,7 @@ def get_dataset(cfg, dataset_dir):
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
 
     if augment_args.do_augment:
+        # can we have it do this either way??
         transform_list = []
         transform_first = False
         if 'transform_first' in augment_args and augment_args.transform_first:
@@ -252,22 +250,25 @@ def get_dataset(cfg, dataset_dir):
                 print(f'Turning off {split} augmentation')
                 processed_dataset.turn_off_transforms(absolute_inds[split])
     else:
-        processed_dataset = base_dataset 
+        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator) #base_dataset 
 
-    if dataset_cfg.task == 'detect_transform' or dataset_cfg.task == 'detect_transform_y_dependent':
+    if dataset_cfg.task == 'detect_transform':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
+    elif dataset_cfg.task == 'task_dependent':
+        task_dependent_args = dataset_cfg.task_dependent_args
+        if task_dependent_args.binary_detection:
+            dataset = MetaPairDetectionDataset(processed_dataset,  mismatched_pair_balance=task_dependent_args.mismatched_pair_balance)
     else:
-        dataset = processed_dataset
+        dataset = processed_dataset # also used for task_dependent but not binary (predict y(x) from c(x))
 
-    if dset_task == 'detect_transform':
+    if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and dataset_cfg.task_dependent_args.binary_detection):
         criterion = nn.CrossEntropyLoss()
         aux_criteria = {'accuracy': utils.classification_loss}
     else:
         criterion = nn.MSELoss()
         if 'qm9' in dset_name:
             aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
-        # want: unnormalized L1 for qm9...but that is not a single number I suppose
             val = means[0]
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
             val = stds[0]
@@ -280,7 +281,13 @@ def get_dataset(cfg, dataset_dir):
 
     return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
-def check_splits(train_indices, val_indices, test_indices):
+def check_splits(train_indices, val_indices, test_indices, verbose=True):
+    if verbose:
+        num = 10
+        print('First few train', train_indices[0:num])
+        print('First few val', val_indices[0:num])
+        print('First few test', test_indices[0:num])
+    
     train_set = set(train_indices)
     val_set = set(val_indices)
     test_set = set(test_indices)
@@ -358,7 +365,18 @@ def get_model(model_cfg):
 
     model_class = getattr(models, model_cfg.name)
     model = model_class(**model_cfg.model_args)
+    if "E3" in model_cfg.name:
+        model = torch.compile(model,fullgraph=True,dynamic=True)
     return model.to(device)
+
+def get_canon_model(cfg):
+    # return c(.) module
+    # can be an equivariant network
+    # can be a fixed function
+
+    model = get_model(cfg.dataset.task_dependent_args.c_args)
+    return model
+
 
 def get_distance_func(cfg, separate_by_label=True):
     # distance_func takes as input two batches and outputs a distance
@@ -561,16 +579,35 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     else:
         train_viz_function = None
 
+    # if needed, get canonicalization module
+    add_canon_params = False
+    canon_model = None
+    if cfg.dataset.task == 'task_dependent': #'task_dependent_args' in cfg.dataset:
+        c_args = cfg.dataset.task_dependent_args.c_args
+        if c_args.learned:
+            add_canon_params = True
+        canon_model = get_canon_model(cfg)
+        # compile it if it's E3?? or put compilation into the get_model code?
+
+    if 'add_to_input_features' in cfg.model and cfg.model.add_to_input_features:
+        cfg.model.model_args.input_features += cfg.model.add_to_input_features
+
     # get model
     model = get_model(cfg.model)
     # torch.compile enabled for e3nn
-    if "E3" in cfg.model.name:
-        model = torch.compile(model,fullgraph=True,dynamic=True)
+    
     num_param = utils.count_parameters(model)
     print(f'Number of parameters in model: {num_param}')
 
+    
+
+    # determine if it has trainable param, and input into the optimizer if so
+
     # get optimizer
-    optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
+    if add_canon_params:
+        optimizer = optim.Adam(list(model.parameters()) + list(canon_model.parameters()), lr=cfg.training.learning_rate)
+    else:
+        optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
 
     # load from checkpoint if desired
     if 'load_checkpoint_path' in cfg.training.keys():
@@ -593,7 +630,8 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     use_wandb=cfg.training.use_wandb,
     dataset_cfg=cfg.dataset,
     save_dir=checkpoint_dir,
-    train_viz_function=train_viz_function)
+    train_viz_function=train_viz_function,
+    canon_model=canon_model)
 
     # make a symbolic link
     #os.symlink(train_results['checkpoint_path'], os.path.join(save_dir, 'model.pt'))
@@ -636,10 +674,13 @@ def get_name(cfg):
 
     return save_dir
 
-@hydra.main(version_base=None, config_path="configs", config_name="config")
+@hydra.main(config_path="configs", config_name="config") #version_base=None, 
 def main(cfg):
     # Print the loaded configuration
     print("Configuration:\n", OmegaConf.to_yaml(cfg))
+
+    # Set the seed at the beginning of your code # was previously right after the function was defined
+    set_seed(cfg.training.training_seed)  # was 42
 
     # start profiler
     libcudart.cudaProfilerStart()
