@@ -36,15 +36,18 @@ def is_iterable_but_not_tensor(obj):
     return isinstance(obj, Iterable) and not isinstance(obj, torch.Tensor)
 
 def send_to_device(elt, device):
-    # currently doesn't handle recursive lists of tensors, but could be extended
-    try:
-        return elt.to(device)
-    except:
-        return [e.to(device) for e in elt]
-    # if is_iterable_but_not_tensor(elt):
-    #     return [e.to(device) for e in elt]
-    # else:
+    # try:
     #     return elt.to(device)
+    # except:
+    #     return [e.to(device) for e in elt]
+    
+    if isinstance(elt, torch_geometric.data.Data):
+        return elt.to(device)
+    elif isinstance(elt, list) or isinstance(elt, tuple):
+        # Recursively handle lists or tuples of DataBatch or tensors
+        return type(elt)(send_to_device(e, device) for e in elt)
+    else:
+        return elt.to(device) if isinstance(elt, torch.Tensor) else elt
 
 def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None):
     # criterion is loss for backprop
@@ -212,8 +215,14 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
 
             if dataset_cfg.task == "task_dependent": # then canon_model should not be None
-                cx, y = apply_canon_to_pair(canon_model, data)
-                data = smush_for_MLP([cx, y])
+                # actually this behavior should vary depending on if it's the direct prediction setting or not??
+                # check whether MetaPairAugmentedDataset comes up
+                if dataset_cfg.task_dependent_args.binary_detection:
+                    cx, y = apply_canon_to_pair(canon_model, data)
+                    data = smush_for_MLP([cx, y])
+                else:
+                    # apply canon just to x
+                    data = apply_canon_just_to_data(canon_model, data)
 
             outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol)
 
