@@ -25,7 +25,7 @@ from pathlib import Path
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
