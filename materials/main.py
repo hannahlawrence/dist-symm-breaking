@@ -263,6 +263,8 @@ def get_dataset(cfg, dataset_dir):
         task_dependent_args = dataset_cfg.task_dependent_args
         if task_dependent_args.binary_detection:
             dataset = MetaPairDetectionDataset(processed_dataset,  mismatched_pair_balance=task_dependent_args.mismatched_pair_balance)
+        else:
+            dataset = processed_dataset
     else:
         dataset = processed_dataset # also used for task_dependent but not binary (predict y(x) from c(x))
 
@@ -591,12 +593,15 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     # if needed, get canonicalization module
     add_canon_params = False
     canon_model = None
+    num_canon_param = 0
     if cfg.dataset.task == 'task_dependent': #'task_dependent_args' in cfg.dataset:
         c_args = cfg.dataset.task_dependent_args.c_args
         if c_args.learned:
             add_canon_params = True
         canon_model = get_canon_model(cfg)
         # compile it if it's E3?? or put compilation into the get_model code?
+        num_canon_param = utils.count_parameters(canon_model)
+        print(f'Number of parameters in canon_model: {num_canon_param}')
 
     if 'add_to_input_features' in cfg.model and cfg.model.add_to_input_features:
         cfg.model.model_args.input_features += cfg.model.add_to_input_features
@@ -657,6 +662,7 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
 
     results = {'train_results': train_results, 'config': cfg}
     results['num_param'] = num_param
+    results['num_canon_param'] = num_canon_param
  
     # inside the directory: automatically save the relevant plots + train/val loss in a pickle file
     results_file = os.path.join(save_dir, 'results.pkl')
@@ -679,7 +685,7 @@ def get_name(cfg):
             canon_str = f'_{cfg.dataset.augment_args.canonicalize_method}'
         else:
             canon_str = ""
-        save_dir = f'{cfg.dataset.name}-task_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform_{cfg.dataset.augment_args.transform}-canon_{cfg.dataset.augment_args.canonicalize}{canon_str}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
+        save_dir = f'{cfg.dataset.name}-setting_{cfg.dataset.task}-full_ds_{cfg.dataset.split_args.use_full_dataset}-subset_{cfg.dataset.split_args.subset_size}-augment_{cfg.dataset.augment_args.do_augment}_transform_{cfg.dataset.augment_args.transform}-canon_{cfg.dataset.augment_args.canonicalize}{canon_str}-epochs_{cfg.training.epochs}-model_{cfg.model.name}'
 
     return save_dir
 
