@@ -19,8 +19,6 @@ import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
 import random
-import e3nn
-import e3tools
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -337,6 +335,13 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
+def apply_canon_to_pair(canon_model, data):
+    # data is a pair of x, y
+    x, y = data
+    cx = canon_model(x)
+    return cx, y
+
+# no longer used!!
 def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None):
     if 'Transformer' in str(type(model)):
         x, mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol) # x is just node features, nothing edgy
@@ -419,6 +424,33 @@ def qm9_regression_mae(outputs, targets, means, stds):
     return torch.mean(mae_per_batch, 0)
 '''
 
+def smush_for_MLP(tensor_list):
+    """
+    Flattens and concatenates a list/tuple of tensors along the batch dimension,
+    preparing for input to an MLP.
+
+    Args:
+        tensor_list (list or tuple of torch.Tensor): Each tensor must have shape (B, ...),
+            and all tensors must share the same batch size B.
+
+    Returns:
+        torch.Tensor of shape (B, D), where D is the sum of flattened dimensions.
+    """
+    if not isinstance(tensor_list, (list, tuple)):
+        raise TypeError("Input must be a list or tuple of tensors.")
+
+    batch_size = tensor_list[0].shape[0]
+    flattened = []
+
+    for t in tensor_list:
+        if not isinstance(t, torch.Tensor):
+            raise TypeError("All elements must be torch.Tensors.")
+        if t.shape[0] != batch_size:
+            raise ValueError("All tensors must have the same batch size in dim 0.")
+        flattened.append(t.reshape(batch_size, -1))
+
+    return torch.cat(flattened, dim=1)
+
 # Data Preparation
 def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
@@ -426,6 +458,8 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     """
 
     if dataset_type == "qm9_e3nn":
+        import e3nn
+        import e3tools
         # second argument corresponds to the maximum radius, default is 5.0
         # don't use bond_mask for now, see https://github.com/prescient-design/e3tools/blob/main/examples/train_qm9.py#L100
         ### something going wrong with this???

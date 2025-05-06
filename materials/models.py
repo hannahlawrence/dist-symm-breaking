@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
-from utils import generate_random_quaternion, rotate_molecule, canonicalize_molecule
+from utils import generate_random_quaternion, rotate_molecule, canonicalize_molecule, preprocess_data_for_MLP, preprocess
 from torch_geometric.utils import scatter
 import utils
 from torch_geometric.utils import to_dense_batch
@@ -39,7 +39,7 @@ class MoleculeNet(nn.Module):
             num_layers (int): The number of GCN layers to use in the model.
         """
         super().__init__()
-
+        
         self.num_layers = num_layers
 
         # Initialize the convolutional layers dynamically based on num_layers
@@ -81,7 +81,7 @@ class PositionAwareConv(MessagePassing):
             nn.Linear(out_channels, out_channels)
         )
 
-    def forward(self, x, edge_index, pos):
+    def forward(self, x, edge_index, pos, **kwargs):
         # Add self-loops to the adjacency matrix
         edge_index, _ = add_self_loops(edge_index, num_nodes=x.size(0))
 
@@ -123,7 +123,7 @@ class MoleculeNetWithPositions(nn.Module):
         self.fc1 = nn.Linear(hidden_dim, hidden_dim)
         self.fc2 = nn.Linear(hidden_dim, num_classes)# if self.as_classification_problem else 4)
 
-    def forward(self, data):
+    def forward(self, data, **kwargs):
         x, edge_index, pos, batch = data.x, data.edge_index, data.pos, data.batch
 
         for conv in self.convs:
@@ -176,7 +176,14 @@ class MoleculeGNN(nn.Module):
         # Activation function
         self.activation = getattr(F, activation) if activation in dir(F) else F.relu
         
-    def forward(self, x, edge_index, edge_attr, batch):
+    def forward(self, data, **kwargs): #x, edge_index, edge_attr, batch, **kwargs):
+
+        data.x = torch.cat([data.x,data.pos], dim=1)
+        x = data.x 
+        edge_index = data.edge_index 
+        edge_attr = data.edge_attr
+        batch = data.batch 
+
         residual = x.clone() if self.use_residual else None
         for i in range(self.num_layers):
             # Edge updates if enabled
@@ -215,7 +222,7 @@ class EquivariantMessagePassing(MessagePassing):
         self.fc_node = nn.Linear(hidden_dim, hidden_dim)
         self.fc_vector = nn.Linear(1, hidden_dim)  # Learn from distances
 
-    def forward(self, x, edge_index, edge_attr):
+    def forward(self, x, edge_index, edge_attr, **kwargs):
         """
         x: Node features [num_nodes, input_dim]
         edge_index: Graph connectivity [2, num_edges]
@@ -261,7 +268,7 @@ class EquivariantMPNN(nn.Module):
             nn.Linear(hidden_dim, output_dim)
         )
 
-    def forward(self, data):
+    def forward(self, data, **kwargs):
         x, edge_index, edge_attr = data.x, data.edge_index, data.edge_attr
 
         # Step 1: Message Passing
@@ -309,11 +316,13 @@ class TransformerModel(nn.Module):
         # Final regression layer
         self.output_layer = nn.Linear(hidden_dim, output_dim)
 
-    def forward(self, x, mask=None):
+    def forward(self, data, **kwargs): #x, mask=None, **kwargs):
         """
         x: [batch_size, max_nodes, num_node_features]
         mask: [batch_size, max_nodes], binary mask for padding
         """
+
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
 
         # Embed nodes
         # Note this currently assumes only atom types are passed in
@@ -361,8 +370,9 @@ class TransformerForMD17Rotation(torch.nn.Module):
         self.fc_out = torch.nn.Linear(hidden_dim, output_dim)  # Output layer for classification (rotation or not)
         self.max_nodes = max_nodes
 
-    def forward(self, node_features):
+    def forward(self, node_features, **kwargs):
         # Data contains 'pos' (positions of atoms)
+        
         #x = data.pos  # Shape: [num_nodes, 3] (3D positions of atoms)
         x = self.embedding(node_features)  # Embed the positions into a hidden space
         
@@ -386,7 +396,7 @@ class SimpleNN(nn.Module):
         self.fc1 = nn.Linear(2, hidden_dim)  # 2 input features -> 4 hidden neurons
         self.fc2 = nn.Linear(hidden_dim, 2)  # 4 hidden neurons -> 2 output classes
 
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         x = torch.relu(self.fc1(x))
         x = self.fc2(x)  # No softmax; handled by CrossEntropyLoss
         return x
@@ -427,8 +437,66 @@ class CustomMLP(nn.Module):
         # Combine layers into a sequential block
         self.mlp = nn.Sequential(*layers)
 
-    def forward(self, x):
-        return self.mlp(x)
+    def forward(self, x, **kwargs):
+        if type(x) != torch.Tensor:
+            print('x', type(x))
+            temp = preprocess_data_for_MLP(x)
+        else:
+            temp = x
+        return self.mlp(temp.view(temp.shape[0], -1))
+
+import torch.nn.functional as F
+
+def safe_gram_schmidt_to_rotation_matrix(vectors, eps=1e-6):
+    """
+    Converts a batch of 6D vectors to 3x3 rotation matrices using Gram-Schmidt,
+    with fallback for degenerate or linearly dependent cases.
+
+    Args:
+        vectors: Tensor of shape (B, 6)
+        eps: Small threshold to detect degenerate vectors
+
+    Returns:
+        Tensor of shape (B, 3, 3)
+    """
+    B = vectors.shape[0]
+    assert vectors.shape[1] == 6, "Input must be of shape (B, 6)"
+    v1 = vectors[:, 0:3]
+    v2 = vectors[:, 3:6]
+
+    # Step 1: Normalize v1 to get b1
+    v1_norm = v1.norm(dim=1, keepdim=True).clamp(min=eps)
+    b1 = v1 / v1_norm
+
+    # Step 2: Orthogonalize v2 w.r.t. b1 to get b2
+    proj = (v2 * b1).sum(dim=1, keepdim=True) * b1
+    u2 = v2 - proj
+    u2_norm = u2.norm(dim=1, keepdim=True)
+
+    # Identify degenerate cases where u2 is near-zero
+    # degenerate_mask = (u2_norm < eps).squeeze(1)  # shape (B,)
+    
+    # # Default fallback: pick a vector orthogonal to b1 (deterministic)
+    # # Use [1,0,0] unless b1 is close to [1,0,0], then use [0,1,0]
+    # fallback = torch.tensor([1.0, 0.0, 0.0], device=vectors.device, dtype=vectors.dtype).expand(B, 3)
+    # alt_fallback = torch.tensor([0.0, 1.0, 0.0], device=vectors.device, dtype=vectors.dtype).expand(B, 3)
+
+    # dot_with_fallback = (b1 * fallback).sum(dim=1, keepdim=True)
+    # fallback = torch.where(dot_with_fallback.abs() > 0.99, alt_fallback, fallback)
+
+    # fallback_u2 = fallback - (fallback * b1).sum(dim=1, keepdim=True) * b1
+    # fallback_b2 = F.normalize(fallback_u2, dim=1)
+
+    # Use fallback where degenerate
+    b2 = F.normalize(u2, dim=1)
+    # b2[degenerate_mask] = fallback_b2[degenerate_mask]
+
+    # Step 3: b3 = b1 × b2 (ensures right-handedness)
+    b3 = torch.cross(b1, b2, dim=1)
+
+    # Stack into rotation matrix
+    R = torch.stack([b1, b2, b3], dim=2)  # shape (B, 3, 3)
+    return R
 
 ### Equivariant models, based on https://github.com/prescient-design/e3tools/tree/main/examples/models ###
 
@@ -445,6 +513,7 @@ class E3ConvNet(nn.Module):
         atom_type_embedding_dim: int,
         num_atom_types: int,
         max_radius: float,
+        **kwargs
     ):
         super().__init__()
 
@@ -454,6 +523,7 @@ class E3ConvNet(nn.Module):
         self.num_layers = num_layers
         self.edge_attr_dim = edge_attr_dim
         self.max_radius = max_radius
+        self.for_canon = kwargs.get('for_canon', False)
 
         self.sh = o3.SphericalHarmonics(
             irreps_out=self.irreps_sh, normalize=True, normalization="component"
@@ -489,11 +559,20 @@ class E3ConvNet(nn.Module):
             irreps_hidden_list=[self.irreps_hidden],
         )
 
+    @torch._dynamo.disable
+    def process_input(data):
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        return data
+
     def forward(
         self,
         data: Dict[str, torch.Tensor],
+        **kwargs
     ) -> Dict[str, torch.Tensor]:
         """Forward pass of the E3Conv model."""
+
+        #data = self.process_input(data)
+
         # Extract edge attributes.
         pos = data["pos"]
         edge_index = data["edge_index"]
@@ -533,7 +612,13 @@ class E3ConvNet(nn.Module):
         )
 
         global_attr = self.output_head(global_attr)
-        return global_attr
+
+        if self.for_canon:
+            gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
+            # reshape?
+            return gs_out
+        else:
+            return global_attr
     
 
 class NN_swiss_roll(nn.Module):
@@ -543,7 +628,7 @@ class NN_swiss_roll(nn.Module):
         self.fc2 = torch.nn.Linear(hidden_dim, hidden_dim)
         self.fc3 = torch.nn.Linear(hidden_dim, output_dim)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         x = torch.relu(self.fc1(x))
         x = torch.relu(self.fc2(x))
         x = self.fc3(x)
