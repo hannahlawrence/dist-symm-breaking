@@ -37,6 +37,7 @@ import wandb
 from datetime import datetime
 import pandas as pd
 from ctypes import cdll
+from argparse import Namespace
 
 def set_seed(seed=42):
     # PyTorch
@@ -294,7 +295,6 @@ def check_splits(train_indices, val_indices, test_indices, verbose=True):
     train_set = set(train_indices)
     val_set = set(val_indices)
     test_set = set(test_indices)
-
     # Check for overlaps
     train_val_overlap = train_set & val_set
     train_test_overlap = train_set & test_set
@@ -365,9 +365,15 @@ def get_loaders(datasets, batch_size, num_workers, dataset_type):
     return dataloaders
 
 def get_model(model_cfg):
-
     model_class = getattr(models, model_cfg.name)
-    model = model_class(**model_cfg.model_args)
+    if model_cfg.name == 'Graphormer3D':
+        # TODO change this to match other models
+        args = Namespace()
+        models.graphormer_base_architecture(args)
+        model = model_class(args)
+    else:
+        model = model_class(**model_cfg.model_args)
+
     if "E3" in model_cfg.name:
         model = torch.compile(model,fullgraph=True,dynamic=True)
     return model.to(device)

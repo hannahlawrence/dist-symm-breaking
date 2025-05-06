@@ -135,6 +135,62 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
             label = 0
 
         return data, label
+
+# this should probably be incorporated into the MetaDetectionDataset class
+# but for now, it's separate
+class CanonicalizationMetaDetectionDataset(Dataset):
+    """
+    Binary classification dataset to detect whether (c(x), y) is a valid pair.
+
+    For each sample, we either:
+    - Return a matching pair (c(x), y(x)) with label 0.
+    - Return a mismatched pair (c(x), y(x')) with label 1.
+
+    Args:
+        base_dataset (Dataset): Dataset returning (x, y) pairs.
+        equivariant_model (nn.Module): Model to compute canonicalized representation c(x).
+        mismatch_fraction (float): Fraction of samples that should be mismatched (label=1).
+    """
+    def __init__(self, base_dataset, equivariant_model, mismatch_fraction=0.5):
+        super().__init__()
+        self.base_dataset = base_dataset
+        self.equivariant_model = equivariant_model
+        self.mismatch_fraction = mismatch_fraction
+
+        dataset_size = len(self.base_dataset)
+        num_mismatched = int(dataset_size * mismatch_fraction)
+
+        # Precompute mismatched indices
+        mismatched_inds = random.sample(range(dataset_size), num_mismatched)
+        self.mismatched_mask = torch.zeros(dataset_size, dtype=torch.bool)
+        self.mismatched_mask[mismatched_inds] = True
+
+    def __len__(self):
+        return len(self.base_dataset)
+
+    def __getitem__(self, idx):
+        x, y = self.base_dataset[idx]
+        c_x = self.equivariant_model(x)
+
+        if self.mismatched_mask[idx]:
+            # Pick a random different index for mismatched label
+            alt_idx = random.choice([i for i in range(len(self.base_dataset)) if i != idx])
+            _, y_alt = self.base_dataset[alt_idx]
+            y = y_alt
+            label = 1
+        else:
+            label = 0
+
+        # Concatenate c(x) and y for the classifier input
+        if isinstance(y, torch.Tensor):
+            pair = torch.cat([c_x, y], dim=-1)
+        else:
+            # Assume y is scalar or numpy; convert to tensor first
+            y_tensor = torch.tensor(y, dtype=c_x.dtype, device=c_x.device).unsqueeze(0)
+            pair = torch.cat([c_x, y_tensor], dim=-1)
+
+        return pair, label
+
     
 class MetaPairDetectionDataset(torch.utils.data.Dataset):
     """
