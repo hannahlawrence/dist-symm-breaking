@@ -136,6 +136,61 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
 
         return data, label
     
+class MetaPairDetectionDataset(torch.utils.data.Dataset):
+    """
+    Data class for the binary classification problem of distinguishing between transformed and untransformed datapoints
+
+    Parameters:
+        base_dataset (torch.utils.data.Dataset): the base dataset to be transformed. already includes the labels!
+
+        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values. if None, no labels are made!
+
+        mismatched_pair_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform. defaults to 0.5
+
+    """
+    # transform_operator can do the precomputed rotation stuff
+    def __init__(self, base_dataset, mismatched_pair_balance=0.5):
+        super().__init__()
+
+        self.base_dataset = base_dataset
+        self.mismatched_pair_balance = mismatched_pair_balance
+
+        dataset_size = len(self.base_dataset)
+
+        # pick out which indices will be transformed
+        mismatched_inds = random.sample(range(dataset_size), int(mismatched_pair_balance*dataset_size))
+        
+        mismatch_mask = torch.zeros(dataset_size).bool()
+        mismatch_mask[mismatched_inds] = True
+
+        self.mismatched_inds = mismatched_inds
+        self.matched_inds = torch.where(torch.logical_not(mismatch_mask))[0]
+        self.mismatch_mask = mismatch_mask
+
+        self.permutation_of_inds = np.random.permutation(dataset_size)
+
+        #self.label_operator = label_operator
+
+    def __len__(self):
+        return len(self.base_dataset)
+
+    def __getitem__(self, idx):
+        data = self.base_dataset[idx] 
+        x, y = data
+
+        if self.mismatch_mask[idx]:
+            # 1: compute permutation
+            label_ind = self.permutation_of_inds[idx]
+            y = self.base_dataset[label_ind][1]
+            #_, y = self.label_operator(self.base_dataset[label_ind])
+            label = 1
+        else:
+            # just get label, and return (data, label), class [0 or 1]
+            label = 0
+
+        return (x, y), label
+
+
 class MetaAugmentedDataset(torch.utils.data.Dataset):
     """
     Data class for adjusting the distributions on orbits of an underlying base dataset.

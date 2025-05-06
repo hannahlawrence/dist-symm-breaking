@@ -320,6 +320,10 @@ def apply_canon_to_pair(canon_model, data):
     cx = canon_model(x)
     return cx, y
 
+def apply_canon_just_to_data(canon_model, data):
+    # data is "raw", no label
+    return canon_model(data)
+
 # no longer used!!
 def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None):
     if 'Transformer' in str(type(model)):
