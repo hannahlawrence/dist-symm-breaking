@@ -333,6 +333,24 @@ class TransformerModel(nn.Module):
         # Output prediction
         return self.output_layer(pooled)
 
+    def get_embedding(self, x, mask=None):
+        categorical_feats = x[:, :, 0].long()
+        pos_feats = x[:, :, self.num_inputs_without_pos:]
+
+        if self.use_all_encoding:
+            x = self.node_embedding(categorical_feats) + self.pos_embedding(pos_feats) + self.all_encoding[:x.size(1)]
+        else:
+            x = self.node_embedding(categorical_feats) + self.pos_embedding(pos_feats)
+
+        # Apply transformer
+        out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)
+
+        # Pooling (mean over valid nodes)
+        pooled = torch.sum(out * mask.unsqueeze(-1), dim=1) / mask.sum(dim=1, keepdim=True)
+
+        return pooled  # shape: [batch_size, hidden_dim]
+
+
 class TransformerForMD17Rotation(torch.nn.Module):
     def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
         super(TransformerForMD17Rotation, self).__init__()

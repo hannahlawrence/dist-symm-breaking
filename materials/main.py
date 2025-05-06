@@ -291,7 +291,6 @@ def check_splits(train_indices, val_indices, test_indices):
     train_set = set(train_indices)
     val_set = set(val_indices)
     test_set = set(test_indices)
-
     # Check for overlaps
     train_val_overlap = train_set & val_set
     train_test_overlap = train_set & test_set
