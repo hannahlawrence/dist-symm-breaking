@@ -171,6 +171,27 @@ def canonicalize_molecule(data, method='closest'):
         data.pos = torch.tensor(rotated_positions, dtype=torch.float32)
     return data
 
+### should actually make this go in the label operator??
+def get_canon_with_network(canon_model,data,dataset_type):
+    data = preprocess(data,dataset_type=dataset_type)
+    outputs = canon_model(data) 
+    # assume this outputs 1x0e+1x1e+1x2e for a general matrix
+    tp_target = e3nn.o3.ReducedTensorProducts('ij', i=f'1o', j=f'1o')
+    change_of_basis = tp_target.change_of_basis
+    mat_output = torch.einsum('l,lij -> ij',outputs,change_of_basis)
+
+    # Perform QR decomposition to orthogonalize the matrix
+    # is this necessary?
+    q, r = torch.linalg.qr(mat_output)
+
+    # Ensure the determinant is 1 (right-handed coordinate system)
+    if torch.det(q) < 0:
+        q[:, 2] *= -1  # Flip the sign of the third column if the determinant is -1
+
+    return q
+
+
+
 def canonicalize_toy_circle(data, method="unit"):
     """
     Normalizes each 2D point to unit norm, then applies a scaling method.
@@ -339,6 +360,11 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
     elif 'E3' in str(type(model)):
         data = preprocess(data,dataset_type=dataset_type)
         outputs = model(data)
+    elif 'Graphormer' in str(type(model)):
+        x,mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol)
+        atoms = x[:,:,0]
+        pos = x[:,:,1:]
+        outputs = model(atoms.long(),pos,mask)  # Forward pass
     else:
         outputs = model(data) # does data include label, or not? 
     return outputs
