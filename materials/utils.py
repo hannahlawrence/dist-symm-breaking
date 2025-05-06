@@ -373,7 +373,7 @@ def ignore_qm9_weird_molecules(base_dataset):
     '''
     Filters out molecules that are not physical in the QM9 dataset. 
     '''
-    ### TODO implement this function
+    ### TODO implement this function, or maybe don't need to?
     return NotImplementedError("This function is not implemented yet.")
 
 def normalize_outputs(arr, means, stds):
@@ -574,14 +574,32 @@ def get_timestamp_for_filename():
         str: A timestamp string in the format YYYY-MM-DD_HH-MM-SS.
     """
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+def get_qm9_ind(target = "U0"):
+    target_names = [
+    "mu", "alpha", "homo", "lumo", "gap", "r2", "zpve",
+    "U0", "U", "H", "G", "Cv",
+    "U0_atom", "U_atom", "H_atom", "G_atom", "A", "B", "C",
+    ]
+    if target in target_names:
+        property_to_index = {name: i for i, name in enumerate(target_names)}
+        prop_idx = property_to_index[target]
+        return prop_idx
+    else:
+        raise ValueError(f"Unknown target: {target}. Available targets are: {target_names}")
     
-def get_qm9_means_stds(qm9dataset):
+def get_qm9_means_stds(qm9dataset,target="All"):
     try:
-        means = qm9dataset.y.mean(dim=0, keepdim=True)
-        stds = qm9dataset.y.std(dim=0, keepdim=True)
+        if target == "All":
+            means = qm9dataset.y.mean(dim=0, keepdim=True)
+            stds = qm9dataset.y.std(dim=0, keepdim=True)
+        else:
+            prop_idx = get_qm9_ind(target)
+            means = qm9dataset.y[:, prop_idx].mean(dim=0, keepdim=True).view(1,1)
+            stds = qm9dataset.y[:, prop_idx].std(dim=0, keepdim=True).view(1,1)
     except:
-        means = torch.zeros((1, 19))
-        stds = torch.zeros((1, 19))
+        means = torch.zeros((1, 19)) if target == "All" else torch.zeros((1, 1))
+        stds = torch.zeros((1, 19)) if target == "All" else torch.zeros((1, 1))
     return means, stds
 
 def get_md17_means_stds(md17dataset):
@@ -594,9 +612,16 @@ def get_oc20_means_stds(oc20dataset):
     stds = oc20dataset.energy.std(dim=0, keepdim=True)
     return means, stds
 
-def get_label_from_qm9_element(data, means, stds): # 4:16
-    label = (data.y[0, :] - means[0, :]) / stds[0, :]
-    return data, label # previously was just label
+def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
+    # adding predicting a particular target or not
+    if target == "All":
+        label = (data.y[0, :] - means[0, :]) / stds[0, :]
+        return data, label # previously was just label
+    else:
+        prop_idx = get_qm9_ind(target)
+        label = (data.y[0, prop_idx] - means[0,:]) / stds[0,:]
+        return data, label
+    
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
