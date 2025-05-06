@@ -39,7 +39,7 @@ class MoleculeNet(nn.Module):
             num_layers (int): The number of GCN layers to use in the model.
         """
         super().__init__()
-        
+
         self.num_layers = num_layers
 
         # Initialize the convolutional layers dynamically based on num_layers
@@ -342,7 +342,8 @@ class TransformerModel(nn.Module):
         # Output prediction
         return self.output_layer(pooled)
 
-    def get_embedding(self, x, mask=None):
+    def get_embedding(self, data, **kwargs):
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
         categorical_feats = x[:, :, 0].long()
         pos_feats = x[:, :, self.num_inputs_without_pos:]
 
@@ -857,47 +858,69 @@ class NodeTaskHead(nn.Module):
 
 
 class Graphormer3D(nn.Module):
-    def __init__(self, args):
+    def __init__(self,
+                 embed_dim=128,
+                 ffn_embed_dim=128,
+                 attention_heads=32,
+                 input_dropout=0.0,
+                 dropout=0.1,
+                 attention_dropout=0.1,
+                 activation_dropout=0.0,
+                 blocks=4,
+                 layers=8,
+                 num_kernel=32,
+                 num_outputs=1,  # this should match len(target_names)
+                 num_inputs_without_pos=11,
+                 **kwargs):
         super().__init__()
-        self.args = args
+
+        # not sure this is correct atm?
         self.atom_types = 64
         self.edge_types = 64 * 64
-        self.atom_encoder = nn.Embedding(self.atom_types, self.args.embed_dim, padding_idx=0)
-        self.tag_encoder = nn.Embedding(11, self.args.embed_dim)
-        self.input_dropout = self.args.input_dropout
-        self.layers = nn.ModuleList(
-            [
-                Graphormer3DEncoderLayer(
-                    self.args.embed_dim,
-                    self.args.ffn_embed_dim,
-                    num_attention_heads=self.args.attention_heads,
-                    dropout=self.args.dropout,
-                    attention_dropout=self.args.attention_dropout,
-                    activation_dropout=self.args.activation_dropout,
-                )
-                for _ in range(self.args.layers)
-            ]
-        )
-        self.final_ln: Callable[[Tensor], Tensor] = nn.LayerNorm(self.args.embed_dim)
-        self.engergy_proj: Callable[[Tensor], Tensor] = NonLinear(
-            self.args.embed_dim, self.args.num_outputs
-        )
-        self.energe_agg_factor: Callable[[Tensor], Tensor] = nn.Embedding(3, 1)
+        self.input_dropout = input_dropout
+        self.embed_dim = embed_dim
+        self.attention_heads = attention_heads
+        self.blocks = blocks
+        self.layers_num = layers  # avoid shadowing `self.layers`
+        self.num_outputs = num_outputs
+        self.num_inputs_without_pos = num_inputs_without_pos
+
+        self.atom_encoder = nn.Embedding(self.atom_types, embed_dim, padding_idx=0)
+        self.tag_encoder = nn.Embedding(num_inputs_without_pos, embed_dim)
+
+        self.layers = nn.ModuleList([
+            Graphormer3DEncoderLayer(
+                embed_dim,
+                ffn_embed_dim,
+                num_attention_heads=attention_heads,
+                dropout=dropout,
+                attention_dropout=attention_dropout,
+                activation_dropout=activation_dropout,
+            )
+            for _ in range(layers)
+        ])
+
+        self.final_ln = nn.LayerNorm(embed_dim)
+        self.engergy_proj = NonLinear(embed_dim, num_outputs)
+        self.energe_agg_factor = nn.Embedding(3, 1)
         nn.init.normal_(self.energe_agg_factor.weight, 0, 0.01)
 
-        K = self.args.num_kernel
-        self.gbf: Callable[[Tensor, Tensor], Tensor] = GaussianLayer(K, self.edge_types)
-        self.bias_proj: Callable[[Tensor], Tensor] = NonLinear(K, self.args.attention_heads)
-        self.edge_proj: Callable[[Tensor], Tensor] = nn.Linear(K, self.args.embed_dim)
-        self.node_proc: Callable[[Tensor, Tensor, Tensor], Tensor] = NodeTaskHead(
-            self.args.embed_dim, self.args.attention_heads
-        )
+        self.gbf = GaussianLayer(num_kernel, self.edge_types)
+        self.bias_proj = NonLinear(num_kernel, attention_heads)
+        self.edge_proj = nn.Linear(num_kernel, embed_dim)
+        self.node_proc = NodeTaskHead(embed_dim, attention_heads)
+
 
     def set_num_updates(self, num_updates):
         self.num_updates = num_updates
         return super().set_num_updates(num_updates)
 
-    def forward(self, atoms: Tensor, pos: Tensor, real_mask: Tensor):
+    def forward(self, data, **kwargs):
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
+        # Embed nodes
+        # Note this currently assumes only atom types are passed in
+        atoms = x[:,:,0].long()
+        pos = x[:,:,1:]
         padding_mask = atoms.eq(0)
 
         n_graph, n_node = atoms.size()
@@ -929,7 +952,7 @@ class Graphormer3D(nn.Module):
         )
 
         graph_attn_bias = graph_attn_bias.view(-1, n_node, n_node)
-        for _ in range(self.args.blocks):
+        for _ in range(self.blocks):
             for enc_layer in self.layers:
                 output = enc_layer(output, attn_bias=graph_attn_bias)
 

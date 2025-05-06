@@ -131,8 +131,8 @@ def get_label_operator(dataset_cfg, base_dataset):
         return None
     
     if 'qm9' in dset_name:
-        means, stds = utils.get_qm9_means_stds(base_dataset)
-        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
+        means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
@@ -207,7 +207,7 @@ def get_dataset(cfg, dataset_dir):
             base_dataset = EfficientLocalQM9(root=dataset_dir)
         else:
             base_dataset = QM9(root=dataset_dir)
-        means, stds = utils.get_qm9_means_stds(base_dataset)
+        means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
@@ -366,13 +366,7 @@ def get_loaders(datasets, batch_size, num_workers, dataset_type):
 
 def get_model(model_cfg):
     model_class = getattr(models, model_cfg.name)
-    if model_cfg.name == 'Graphormer3D':
-        # TODO change this to match other models
-        args = Namespace()
-        models.graphormer_base_architecture(args)
-        model = model_class(args)
-    else:
-        model = model_class(**model_cfg.model_args)
+    model = model_class(**model_cfg.model_args)
 
     if "E3" in model_cfg.name:
         model = torch.compile(model,fullgraph=True,dynamic=True)
