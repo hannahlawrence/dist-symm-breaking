@@ -20,7 +20,7 @@ from sklearn.model_selection import train_test_split
 import time
 
 import utils 
-from utils import new_empty_dict, apply_canon_to_pair, smush_for_MLP
+from utils import new_empty_dict, apply_canon_to_pair, smush_for_MLP, apply_canon_just_to_data
 from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset, MetaAugmentedDataset, MetaDetectionDataset
 import os
 import wandb
@@ -37,10 +37,14 @@ def is_iterable_but_not_tensor(obj):
 
 def send_to_device(elt, device):
     # currently doesn't handle recursive lists of tensors, but could be extended
-    if is_iterable_but_not_tensor(elt):
-        return [e.to(device) for e in elt]
-    else:
+    try:
         return elt.to(device)
+    except:
+        return [e.to(device) for e in elt]
+    # if is_iterable_but_not_tensor(elt):
+    #     return [e.to(device) for e in elt]
+    # else:
+    #     return elt.to(device)
 
 def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None):
     # criterion is loss for backprop
@@ -64,8 +68,14 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
 
             if dataset_cfg.task == "task_dependent": # then canon_model should not be None
-                cx, y = apply_canon_to_pair(canon_model, data)
-                data = smush_for_MLP([cx, y])
+                # actually this behavior should vary depending on if it's the direct prediction setting or not??
+                # check whether MetaPairAugmentedDataset comes up
+                if dataset_cfg.task_dependent_args.binary_detection:
+                    cx, y = apply_canon_to_pair(canon_model, data)
+                    data = smush_for_MLP([cx, y])
+                else:
+                    # apply canon just to x
+                    data = apply_canon_just_to_data(canon_model, data)
 
             outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
             

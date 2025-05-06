@@ -118,7 +118,7 @@ def get_label_operator(dataset_cfg, base_dataset):
             statistics (e.g., mean and standard deviation for normalization), if needed.
 
     Returns:
-        Callable: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label).
+        Callable: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label). If detectiont ask, label_operator is None!
 
     Notes:
         - For QM9 and MD17 datasets, the label is normalized using dataset-specific mean and std values.
@@ -126,6 +126,9 @@ def get_label_operator(dataset_cfg, base_dataset):
         - For ToyCircle and SwissRoll datasets, the label is extracted from the data using utility functions.
     """
     dset_name = dataset_cfg.name 
+    if dataset_cfg.task == 'detect_transform':
+        return None
+    
     if 'qm9' in dset_name:
         means, stds = utils.get_qm9_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds))
