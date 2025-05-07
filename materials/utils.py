@@ -147,6 +147,12 @@ def canonicalize_points(points, method='closest'):
 
     return canonicalized_points
 
+
+
+
+
+
+
 # Apply rotation to a molecule
 def rotate_molecule(data, quaternion, mode='quaternion'):
     if mode == 'quaternion':
@@ -621,7 +627,12 @@ def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
         prop_idx = get_qm9_ind(target)
         label = (data.y[0, prop_idx] - means[0,:]) / stds[0,:]
         return data, label
-    
+
+def get_label_from_modelnet_element(data, idx):
+    label = data[idx].y
+    return data, label
+
+
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds

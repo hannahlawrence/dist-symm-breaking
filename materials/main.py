@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
-from torch_geometric.datasets import QM9, MD17
+from torch_geometric.datasets import QM9, MD17, ModelNet
 # OC20 dataset, note you need to install fairchem
 import torch_geometric
 from torch_geometric.data import Batch
@@ -22,10 +22,11 @@ from sklearn.model_selection import train_test_split
 import time
 from torch.utils.data import Subset
 from pathlib import Path
+from torch_geometric.transforms import SamplePoints
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -94,7 +95,7 @@ def get_transform_operator(dataset_cfg):
     """
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
+    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20' or dset_name == 'modelnet':
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
@@ -136,6 +137,8 @@ def get_label_operator(dataset_cfg, base_dataset):
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
+    elif dset_name == 'modelnet':
+        label_operator = (lambda data, idx: utils.get_label_from_modelnet_element(data, idx))
     elif dset_name == 'oc20':
         ### TODO: fix this, implementation is currently hacky
         #means, stds = utils.get_oc20_means_stds(base_dataset)
@@ -171,7 +174,7 @@ def get_canonicalize_operator(dataset_cfg):
         - For MD17 and OC20 datasets, canonicalization is not currently implemented (returns None).
     """
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name: 
+    if 'qm9' in dset_name or 'modelnet' in dset_name: 
         if 'canonicalize_method' in dataset_cfg.augment_args:
             method = dataset_cfg.augment_args.canonicalize_method
         else:
@@ -208,6 +211,9 @@ def get_dataset(cfg, dataset_dir):
         else:
             base_dataset = QM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+    elif dset_name == 'modelnet':
+        # mol_name ="40" or "10"  samplesize = 1024
+        base_dataset = ModelNet(root=dataset_dir, name=dataset_cfg.mol_name, transform=SamplePoints(dataset_cfg.num_sample_points, include_normals=False))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
@@ -281,7 +287,7 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
-        elif 'toycircle' in dset_name or 'swissroll' in dset_name:
+        elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'modelnet' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
@@ -353,7 +359,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
     return train_set, val_set, test_set
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or dataset_type == 'modelnet':
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader
