@@ -8,6 +8,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from datasets import *
 from utils import preprocess
+from scipy.spatial.transform import Rotation as R
+from torch_geometric.transforms import SamplePoints
 
 EPS = 1e-6
 
@@ -272,11 +274,9 @@ class VNSmall(nn.Module):
         # can change multiple layers here:
         point_cloud = self.conv_pos(feat)
         point_cloud = self.pool(point_cloud)
-        
         out = self.bn1(self.conv1(point_cloud), mask)
         out = self.conv2(out)
-
-        out = self.dropout(out)
+        # out = self.dropout(out)
 
         # out = self.pool(self.conv(feat))
         # out = self.dropout(out)
@@ -291,9 +291,11 @@ class PointcloudCanonFunction(nn.Module):
 
     def forward(self, points, mask=None):
         vectors = self.model(points, mask)
-        rotation_vectors = vectors[:, :3]
 
+        rotation_vectors = vectors[:, :3]
+        
         rotation_matrix = self.gram_schmidt(rotation_vectors)
+        # print(points.shape, rotation_matrix.shape)
         canonical_point_cloud = torch.bmm(points.transpose(1, 2), rotation_matrix.transpose(1, 2))
         canonical_point_cloud = canonical_point_cloud.transpose(1, 2)
         return rotation_matrix, canonical_point_cloud
@@ -336,15 +338,15 @@ def test_rotation_invariance():
     points2 = points2.unsqueeze(0)  # [1, N_atoms, 3]
     points2 = points2.transpose(1, 2)  # [1, 3, N_atoms]
     
-
+    # print(points1)
     points = torch.cat([points1, points2], dim=0)
 
     with torch.no_grad():
-        rotation_matrix1, canonical_points1 = canon_function(points)
+        rotation_matrix, canonical_points1 = canon_function(points)
 
     
 
-    num_samples = 100
+    num_samples = 1000
     rot_diffs = [] 
 
     for _ in range(num_samples):
@@ -356,9 +358,9 @@ def test_rotation_invariance():
 
 
         with torch.no_grad():
-            _, canonical_points_rotated = canon_function(rotated_points, mask=None)
+            rotation_matrix_rotated, canonical_points_rotated = canon_function(rotated_points, mask=None)
 
-        rot_diff = torch.norm(canonical_points1 - canonical_points_rotated)
+        rot_diff = torch.norm(torch.matmul(rotation_matrix_rotated, random_rotation) - rotation_matrix)
         rot_diffs.append(rot_diff.item())
 
     print("\nRotation Invariance Test:")
@@ -372,7 +374,8 @@ def test_rotation_invariance():
 
     pos, mask = preprocess(QM9_dataset[0], dataset_type="qm9_point_clouds")
     pos = pos.transpose(1, 2)
-    print(pos.shape, mask.shape)
+    # print(pos.shape, mask.shape)
+    pos = pos / (torch.norm(pos, dim=1, keepdim=True) + 1e-6)
 
     canon_function = PointcloudCanonFunction(n_knn=5, pooling="max")
     canon_function.eval()
@@ -380,7 +383,7 @@ def test_rotation_invariance():
     with torch.no_grad():
         rotation_matrix, canonical_points = canon_function(pos, mask=mask)
 
-    num_samples = 200
+    num_samples = 1000
     rot_diffs = [] 
 
     for _ in range(num_samples):
@@ -388,9 +391,9 @@ def test_rotation_invariance():
         rotated_points = torch.matmul(random_rotation, pos)
 
         with torch.no_grad():
-            _, canonical_points_rotated = canon_function(rotated_points, mask=mask)
+            rotation_matrix_rotated, canonical_points_rotated = canon_function(rotated_points, mask=mask)
 
-        rot_diff = torch.norm(canonical_points - canonical_points_rotated)
+        rot_diff = torch.norm(torch.matmul(rotation_matrix_rotated, random_rotation) - rotation_matrix)
         rot_diffs.append(rot_diff.item())
 
     print("\nRotation Invariance Test:")
@@ -400,6 +403,71 @@ def test_rotation_invariance():
     print("Minimum difference:", np.min(rot_diffs))
 
 
+def test_rotation_invariance_modelnet40():
+    print("\nTesting Rotation Invariance on ModelNet40:")
+    
+    from torch_geometric.datasets import ModelNet
+    dataset = ModelNet(root='data/ModelNet40', name='40', transform=SamplePoints(100, include_normals=False))
+    
+    canon_function = PointcloudCanonFunction(n_knn=5, pooling="max")
+    canon_function.eval()
+    
+
+    sample = dataset[0]
+    points = sample.pos.clone().float()  # [N_points, 3]
+    points = points.unsqueeze(0)  # [1, N_points, 3]
+    points = points.transpose(1, 2)  # [1, 3, N_points]
+    # print(points)
+    # points = points - points.mean(dim=2, keepdim=True)
+    points = points / (torch.norm(points, dim=1, keepdim=True) + 1e-6)
+
+    with torch.no_grad():
+        rotation_matrix, canonical_points = canon_function(points, mask=None)
+    
+
+    num_samples = 1000
+    rot_diffs = []
+    
+    for _ in range(num_samples):
+        random_rotation = torch.tensor(R.random().as_matrix()).float()
+        
+        rotated_points = torch.matmul(random_rotation, points)
+        
+        with torch.no_grad():
+            rotation_matrix_rotated, canonical_points_rotated = canon_function(rotated_points, mask=None)
+        
+        rot_diff = torch.norm(torch.matmul(rotation_matrix_rotated, random_rotation) - rotation_matrix)
+        rot_diffs.append(rot_diff.item())
+    
+    print("Original point cloud shape:", points.shape)
+    print("Average difference:", np.mean(rot_diffs))
+    print("Maximum difference:", np.max(rot_diffs))
+    print("Minimum difference:", np.min(rot_diffs))
+
+
+def test_random_point_cloud():
+    sample = torch.randn(1, 3, 100) * 1000 
+    canon_function = PointcloudCanonFunction(n_knn=5, pooling="max")
+    canon_function.eval()
+    with torch.no_grad():
+        rotation_matrix, canonical_points = canon_function(sample, mask=None)
+    num_samples = 1000
+    rot_diffs = [] 
+    for _ in range(num_samples):
+        random_rotation = torch.tensor(R.random().as_matrix()).float()
+        rotated_points = torch.matmul(random_rotation, sample)
+        with torch.no_grad():
+            rotation_matrix_rotated, canonical_points_rotated = canon_function(rotated_points, mask=None)
+        rot_diff = torch.norm(torch.matmul(rotation_matrix_rotated, random_rotation) - rotation_matrix)
+        rot_diffs.append(rot_diff.item())
+    print("test_random_point_cloud")
+    print("Average difference:", np.mean(rot_diffs))
+    print("Maximum difference:", np.max(rot_diffs))
+    print("Minimum difference:", np.min(rot_diffs))
+
+
 if __name__ == "__main__":
     test_rotation_invariance()
+    test_rotation_invariance_modelnet40()
+    test_random_point_cloud()
 
