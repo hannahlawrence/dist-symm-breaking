@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
-from torch_geometric.datasets import QM9, MD17
+from torch_geometric.datasets import QM9, MD17, ModelNet
 from torch_geometric.loader import DataLoader
 from torch.utils.data import Dataset
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
@@ -19,10 +19,10 @@ import random
 import os
 import torch_geometric
 import matplotlib.pyplot as plt
-from torch_geometric.data import SamplePoints
+from torch_geometric.transforms import SamplePoints
 
 
-ModelNet = torch_geometric.datasets.ModelNet(root='data/ModelNet40', name='40', transform=SamplePoints(1024, include_normals=False))
+# ModelNet = torch_geometric.datasets.ModelNet(root='data/ModelNet40', name='40', transform=SamplePoints(1024, include_normals=False))
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
