@@ -517,6 +517,9 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
         return node_features, mask
     elif dataset_type == 'toycircle':
         return data
+    elif dataset_type == 'modelnet':
+        pos, mask = to_dense_batch(data.pos, batch=data.batch)
+        return pos, mask
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
