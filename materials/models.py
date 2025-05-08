@@ -389,7 +389,76 @@ class TransformerForMD17Rotation(torch.nn.Module):
         # Final output layer with sigmoid to produce probability (between 0 and 1)
         output = self.fc_out(x)
         return torch.sigmoid(output)  # Sigmoid to ensure output is between 0 and 1
+    
 
+class TransformerForModelNet(nn.Module):
+    def __init__(self, hidden_dim, num_heads, num_layers, output_dim, use_all_encoding=False):
+        super().__init__()
+        self.use_all_encoding = use_all_encoding
+        
+        # only use position embedding
+        self.pos_embedding = nn.Linear(3, hidden_dim)     
+
+        # optional additional encoding
+        if self.use_all_encoding:
+            self.all_encoding = nn.Parameter(torch.zeros(1024, hidden_dim))  # fixed num_sample_points points
+
+        # Transformer
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim, 
+            nhead=num_heads, 
+            dim_feedforward=hidden_dim * 4,
+            batch_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+
+        # pooling layer??
+        # self.pooling = nn.Linear(hidden_dim, hidden_dim)
+
+        # output layer
+        self.output_layer = nn.Linear(hidden_dim, output_dim)
+
+    def forward(self, data, **kwargs):
+        """
+        data: Data object containing 'pos' field, shape [batch_size, num_sample_points, 3]
+        """
+        # directly use position data, no need to preprocess
+        pos_feats, mask = preprocess(data, dataset_type='modelnet') # [batch_size, num_sample_points, 3]
+        # print('pos_feats', pos_feats.shape)
+        # position feature embedding
+        if self.use_all_encoding:
+            x = self.pos_embedding(pos_feats) + self.all_encoding  # broadcast to batch dimension
+        else:
+            x = self.pos_embedding(pos_feats)
+
+        # apply Transformer
+        out = self.transformer(x)  # no need for mask, all points are valid
+        # print('out', out.shape)
+        # pooling (average over all points)
+        pooled = out.mean(dim=1)  # [batch_size, hidden_dim]
+        # print('pooled', pooled.shape)
+        # output prediction
+        return self.output_layer(pooled)
+
+    def get_embedding(self, data, **kwargs):
+        # directly use position data
+        pos_feats = data.pos
+        
+        # position feature embedding
+        if self.use_all_encoding:
+            x = self.pos_embedding(pos_feats) + self.all_encoding
+        else:
+            x = self.pos_embedding(pos_feats)
+
+        # apply Transformer
+        out = self.transformer(x)
+
+        # pooling
+        pooled = out.mean(dim=1)
+
+        return pooled  # shape: [batch_size, hidden_dim]
+
+    
 # Define a small neural network
 class SimpleNN(nn.Module):
     def __init__(self, hidden_dim=4):
