@@ -1,5 +1,5 @@
 name: "MoleculeNetWithPositions"
 model_args:
-  input_dim: ${dataset.num_inputs_without_pos}
+  input_dim: 11 #${dataset.num_inputs_without_pos}
   hidden_dim: 256 #64
   num_classes: ${dataset.num_classes}
