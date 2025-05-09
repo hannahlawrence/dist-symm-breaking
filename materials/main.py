@@ -25,7 +25,7 @@ from pathlib import Path
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -102,8 +102,8 @@ def get_transform_operator(dataset_cfg):
     elif 'toycircle' in dset_name:
         transform_operator = (lambda data, idx: np.random.rand() * data) #, data[1]))
     elif 'swissroll' in dset_name:
-        # TODO: add transform operator
-        transform_operator = None
+        # data is batch x 3
+        transform_operator = (lambda data, idx: utils.transform_swiss_roll(data, idx))
     return transform_operator
 
 def get_label_operator(dataset_cfg, base_dataset):
@@ -386,6 +386,8 @@ def get_canon_model(cfg):
     # can be a fixed function
 
     model = get_model(cfg.dataset.task_dependent_args.c_args)
+    if cfg.dataset.task_dependent_args.c_args.init_nz:
+        model.apply(utils.init_weights)
     return model
 
 
@@ -618,6 +620,7 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     # determine if it has trainable param, and input into the optimizer if so
 
     # get optimizer
+
     if add_canon_params:
         optimizer = optim.Adam(list(model.parameters()) + list(canon_model.parameters()), lr=cfg.training.learning_rate)
     else:
