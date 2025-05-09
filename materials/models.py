@@ -871,6 +871,7 @@ class Graphormer3D(nn.Module):
                  num_kernel=32,
                  num_outputs=1,  # this should match len(target_names)
                  num_inputs_without_pos=11,
+                 use_absolute_pos=True, #for energies, the model is invariant if we don't use absolute positions
                  **kwargs):
         super().__init__()
 
@@ -887,6 +888,8 @@ class Graphormer3D(nn.Module):
 
         self.atom_encoder = nn.Embedding(self.atom_types, embed_dim, padding_idx=0)
         self.tag_encoder = nn.Embedding(num_inputs_without_pos, embed_dim)
+        self.pos_embedding = nn.Linear(3, embed_dim)
+        self.use_absolute_pos = use_absolute_pos
 
         self.layers = nn.ModuleList([
             Graphormer3DEncoderLayer(
@@ -920,7 +923,7 @@ class Graphormer3D(nn.Module):
         # Embed nodes
         # Note this currently assumes only atom types are passed in
         atoms = x[:,:,0].long()
-        pos = x[:,:,1:]
+        pos = x[:,:,1:].float()
         padding_mask = atoms.eq(0)
 
         n_graph, n_node = atoms.size()
@@ -934,10 +937,11 @@ class Graphormer3D(nn.Module):
         edge_features = gbf_feature.masked_fill(
             padding_mask.unsqueeze(1).unsqueeze(-1), 0.0
         )
-
+        
         graph_node_feature = (
             self.atom_encoder(atoms)
             + self.edge_proj(edge_features.sum(dim=-2))
+            + self.pos_embedding(pos)
         )
 
         # ===== MAIN MODEL =====

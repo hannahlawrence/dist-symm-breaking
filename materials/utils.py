@@ -479,8 +479,8 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     if dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
-    if dataset_type == "qm9" or dataset_type == "local_qm9":
-        # changing to just use atom types for now
+    if dataset_type == "qm9" or dataset_type == "local_qm9" or dataset_type == "qm9_atomic":
+        # changing to just use atom types for now 
         node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
@@ -544,10 +544,19 @@ def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     try:
         for ky, val in dct.items():
             if len(val) == 0:
-                # added for pvalue because we don't use validation
                 continue
-            if type(val) == list and type(val[0]) == torch.Tensor:
-                val = [elt.cpu()[7] for elt in val]
+            if isinstance(val, list) and isinstance(val[0], torch.Tensor):
+                # Check if tensor has more than one element
+                if val[0].numel() > 1:
+                    # For multi-output case, choose the 7th if it exists
+                    # This is how it was before, probably should change this
+                    if val[0].numel() > 7:
+                        val = [elt.cpu()[7].item() for elt in val]
+                    else:
+                        print(f"⚠️ Skipping key '{ky}' – tensor too short for index 7")
+                        continue
+                else:
+                    val = [elt.item() for elt in val]
             plt.plot(val, label=ky)
     except Exception as e:
         print(val)
@@ -558,6 +567,7 @@ def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     plt.savefig(savename)
     if show:
         plt.show()
+
 
 def plot_results(results, save_prefix, aux_criteria, show=False):
     loss_dict = {'train': results['train_losses'], 'val': results['val_losses'], 'test': results['test_losses']}
@@ -602,6 +612,38 @@ def get_qm9_means_stds(qm9dataset,target="All"):
         stds = torch.zeros((1, 19)) if target == "All" else torch.zeros((1, 1))
     return means, stds
 
+def get_qm9_atomic_means_stds(qm9dataset, target="All"):
+    included_idxs, excluded_idxs = qm9dataset.included_idxs, qm9dataset.excluded_idxs
+    try:
+        all_y = []
+        for ind in included_idxs:
+            data = qm9dataset[ind]
+            y = data.y
+            if y.dim() == 1:
+                y = y.view(1, -1)
+            all_y.append(y)
+        all_y = torch.cat(all_y, dim=0)  # shape: [N, 19] or [N, 20]
+
+        if target == "All":
+            means = all_y.mean(dim=0, keepdim=True)
+            stds = all_y.std(dim=0, keepdim=True)
+        else:
+            prop_idx = get_qm9_ind(target)
+            means = all_y[:, prop_idx].mean(dim=0, keepdim=True).view(1,1)
+            stds = all_y[:, prop_idx].std(dim=0, keepdim=True).view(1,1)
+    except Exception as e:
+        print(f"[Warning] Failed to compute stats: {e}")
+        if target == "All":
+            means = torch.zeros((1, all_y.shape[1] if 'all_y' in locals() else 19))
+            stds = torch.zeros((1, all_y.shape[1] if 'all_y' in locals() else 19))
+        else:
+            means = torch.zeros((1, 1))
+            stds = torch.zeros((1, 1))
+
+    return means, stds
+
+
+
 def get_md17_means_stds(md17dataset):
     means = md17dataset.data.energy.mean(dim=0, keepdim=True)
     stds = md17dataset.data.energy.std(dim=0, keepdim=True)
@@ -621,7 +663,14 @@ def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
         prop_idx = get_qm9_ind(target)
         label = (data.y[0, prop_idx] - means[0,:]) / stds[0,:]
         return data, label
-    
+
+def get_label_from_qm9_element_atomic(data, means, stds, target="All"):
+    if target == "All":
+        label = (data.y - means) / stds
+    else:
+        prop_idx = get_qm9_ind(target)
+        label = (data.y[:, prop_idx] - means[0, :]) / stds[0, :]
+    return data, label
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
