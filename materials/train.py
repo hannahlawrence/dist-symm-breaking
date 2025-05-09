@@ -115,22 +115,27 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         # Convert to epoch-level metrics
         epoch_train_loss = running_loss / num_train_batch
         train_losses.append(epoch_train_loss)
-    
-        if use_wandb:
-            wandb.log({"epoch": epoch, "train_loss": epoch_train_loss})
-            wandb.log({"epoch": epoch, "val_loss": epoch_val_loss})
-            wandb.log({"epoch": epoch, "test_loss": epoch_test_loss})
 
         for ac_name, _ in aux_criteria.items():
             epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
             train_aux_criteria[ac_name].append(epoch_train_criteria)
             val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
             test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
+        
+        if use_wandb:
+            log_dict = {
+                "epoch": epoch,
+                "train_loss": epoch_train_loss,
+                "val_loss": epoch_val_loss,
+                "test_loss": epoch_test_loss,
+            }
 
-            if use_wandb:
-                wandb.log({"epoch": epoch, f"train_{ac_name}": epoch_train_criteria})
-                wandb.log({"epoch": epoch, f"val_{ac_name}": epoch_val_criteria[ac_name]})
-                wandb.log({"epoch": epoch, f"test_{ac_name}": epoch_test_criteria[ac_name]})
+            for ac_name, _ in aux_criteria.items():
+                log_dict[f"train_{ac_name}"] = train_aux_criteria[ac_name][-1]
+                log_dict[f"val_{ac_name}"] = val_aux_criteria[ac_name][-1]
+                log_dict[f"test_{ac_name}"] = test_aux_criteria[ac_name][-1]
+
+            wandb.log(log_dict)
         
 
         if verbose and epoch % print_every == 0:
