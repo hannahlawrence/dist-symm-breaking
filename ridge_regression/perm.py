@@ -6,7 +6,7 @@ from itertools import permutations
 
 # Projector object for permutation group. The vec(x) method projects vectos,
 # and the mat(M) method projects matrices as linear maps (to be equivariant).
-class Proj:
+class PermProj:
     def __init__(self, d):
         self.d = d
         self.P = 1/d * np.ones((d,d))
@@ -25,7 +25,7 @@ class Proj:
 def single_trial(n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
     theta = np.ones(d)
     v_inv = np.ones(d)
-    v_non = np.zeros(d); v_non[0] = 1
+    v_non = np.zeros(d); v_non[0] = 1; #v_non[1] = -1
     Sigma = a * np.outer(v_inv, v_inv) + b * np.outer(v_non, v_non)
     X = np.random.multivariate_normal(np.zeros(d), Sigma, size=n)
     eps = np.random.normal(0, sigma, size=n)
@@ -59,9 +59,12 @@ def single_trial(n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
 # Run num_trials experiments for the same setting, and return the mean and std
 # of excess risk, the bias term, and the variance term. (The latter two are
 # correlated for finite n, which is why we also report the stats for the sum.)
-def experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
+def experiment(num_trials, n, d, a, b, sigma, lamb,
+        augment=False, P=None, verbose=False):
     biases = np.zeros(num_trials)
     variances = np.zeros(num_trials)
+    if P is None:
+        P = PermProj(d)
     if verbose:
         single_trial(n, d, a, b, sigma, lamb, augment=augment, P=P, verbose=True)
     for t in trange(num_trials, leave=False):
@@ -77,7 +80,9 @@ def experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=None, verbo
 
 # Perform experiments (see above) for each value of n from n_min to n_max,
 # and plot the results in 3 subplots (in the first axis of pyplot's subplots).
-def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=None, label=None):
+# The dimension of the inputs/covariates is set as a function (d_func) of n.
+def sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
+        augment=False, P=None, label=None):
     risks = np.zeros(n_max - n_min + 1)
     risk_stds = np.zeros(n_max - n_min + 1)
     biases = np.zeros(n_max - n_min + 1)
@@ -86,6 +91,7 @@ def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=Non
     var_stds = np.zeros(n_max - n_min + 1)
     for delta_n in trange(n_max - n_min + 1, leave=True):
         n = n_min + delta_n
+        d = d_func(n)
         r, r_std, b, b_std, v, v_std = experiment(num_trials, n, d, a, b,
                 sigma, lamb, augment, P)
         risks[delta_n] = r
@@ -105,26 +111,26 @@ def sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb, augment=False, P=Non
             alpha=0.9, label=label)
 
 if __name__ == '__main__':
-    num_trials = 10000  # number of random X, epsilon trials per experiment
+    num_trials = 1000   # number of random X, epsilon trials per experiment
     n_min = 4           # minimum number of samples in experiments
     n_max = 100         # maximum ...
-    d = 30              # dimension of inputs/covariates
+    d_func = \
+        lambda n: 2*n   # dimension of inputs/covariates as a function of n
     a = 0.001           # scaling of invariant component of covariance (all ones) 
     b = 10              # scaling of non-invariant component (1, 0, ... 0)
     sigma = 1           # noise scale
     lamb = 0.01         # ridge/regularization parameter
 
-    P = Proj(d)         # Projector onto invariants (see above)
     plt.figure()
     print("Vanilla Ridge")
     #experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=P)
-    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb,
-            augment=False, P=P, label="vanilla")
+    sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
+            augment=False, label="vanilla")
     print()
 
     print("Augmented Ridge")
-    sweep_n(num_trials, n_min, n_max, d, a, b, sigma, lamb,
-            augment=True, P=P, label="augmented")
+    sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
+            augment=True, label="augmented")
     #experiment(num_trials, n, d, a, b, sigma, lamb, augment=True, P=P)
 
     plt.subplot(131)
