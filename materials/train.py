@@ -67,7 +67,6 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
             optimizer.zero_grad()
 
-
             if dataset_cfg.task == "task_dependent": # then canon_model should not be None
                 # actually this behavior should vary depending on if it's the direct prediction setting or not??
                 # check whether MetaPairAugmentedDataset comes up
@@ -84,6 +83,9 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
             loss.backward()
             optimizer.step()
+            
+            #print([torch.norm(p).data for p in list(canon_model.parameters())])
+
             running_loss += loss.item()
             with torch.no_grad():
                 for ac_name, aux_criterion in aux_criteria.items(): # compute auxiliary metrics for this batch, add to running total

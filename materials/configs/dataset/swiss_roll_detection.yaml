@@ -1,0 +1,24 @@
+defaults:
+  - split_args: swiss_roll_subset
+
+name: "swissroll"
+directory_name: "swissroll"
+task: "detect_transform" #???
+num_samples_base: 1000
+detection_args: None
+prob: 0.5
+z_relate_to_xy: False
+max_r: 0.1
+regen: True
+filter_mol: None
+
+augment_args:
+  do_augment: False
+  canonicalize: 1.0 # if do_augment, how much of dataset to canonicalize
+  canonicalize_method: "vanilla" #"vanilla" #"label"
+  transform: 1.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  train: True
+  val: True # can modulate these...
+  test: True
+num_classes: 2 #12 2 # used for the model; changes depending on task! 
+y_dim: 1

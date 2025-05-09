@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
 import random
+import math
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -234,7 +235,32 @@ def canonicalize_toy_circle(data, method="unit"):
 
     else:
         raise ValueError(f"Unknown method: {method}")
-    
+
+def transform_swiss_roll_batch(data, idx):
+     # Suppose data is your (batch, 3) tensor on some device
+    # e.g., data = torch.randn(batch_size, 3, device=device)
+
+    # Sample 0 or 1 with equal probability for each batch element
+    random_bits = torch.randint(0, 2, (data.shape[0],), device=data.device)
+
+    # Set the last coordinate (i.e., column 2) to the sampled values
+    data[:, 2] = random_bits
+    return data
+
+def transform_swiss_roll(data, idx):
+    # is NOT memoized - different transform each time
+
+     # Suppose data is your (batch, 3) tensor on some device
+    # e.g., data = torch.randn(batch_size, 3, device=device)
+
+    # Sample 0 or 1 with equal probability for each batch element
+    random_bit = torch.randint(0, 2, [1]).to(data.device)
+
+    # Set the last coordinate (i.e., column 2) to the sampled values
+    data[2] = random_bit
+
+    return data
+
 
 
 def canonicalize_swiss_roll(data, idx, method=None):
@@ -307,6 +333,20 @@ def plot_decision_boundary(model, dataloader, savename, resolution=200, title=No
     else:
         plt.savefig(savename)
         plt.close()
+
+
+
+def init_weights(module):
+    if isinstance(module, nn.Linear):
+        # Example: Kaiming Uniform initialization (non-zero by default)
+        nn.init.kaiming_uniform_(module.weight, a=math.sqrt(5))
+        if module.bias is not None:
+            fan_in, _ = nn.init._calculate_fan_in_and_fan_out(module.weight)
+            bound = 1 / math.sqrt(fan_in)
+            nn.init.uniform_(module.bias, -bound, bound)
+    
+    # Add additional initializations if needed:
+    # elif isinstance(module, nn.Conv2d): ...
 
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
