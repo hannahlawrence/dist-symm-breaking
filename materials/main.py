@@ -381,7 +381,7 @@ def get_train_test_val_qm9_anderson_splits(dataset_dir, dataset_len, random_stat
     Nval = Nmols - (Ntrain + Ntest)
 
     # Generate random permutation.
-    np.random.seed(0)
+    np.random.seed(random_state)
     data_permutation = np.random.permutation(Nmols)
 
     train_indices, val_indices, test_indices, extra_indices = np.split(
