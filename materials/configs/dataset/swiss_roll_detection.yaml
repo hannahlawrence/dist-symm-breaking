@@ -5,7 +5,8 @@ name: "swissroll"
 directory_name: "swissroll"
 task: "detect_transform" #???
 num_samples_base: 1000
-detection_args: None
+detection_args: 
+  transformed_class_balance: 0.5
 prob: 0.5
 z_relate_to_xy: False
 max_r: 0.1
@@ -21,4 +22,5 @@ augment_args:
   val: True # can modulate these...
   test: True
 num_classes: 2 #12 2 # used for the model; changes depending on task! 
+num_inputs: 3
 y_dim: 1

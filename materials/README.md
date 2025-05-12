@@ -38,9 +38,53 @@ Once this is implemented, you will need to make new configs for the dataset, the
 
 ** Todo: streamline the process for adding a new dataset so that it's not scattered across functions!
 
-# Master list of function calls to reproduce experiments for the paper 
+# Master list of function calls to reproduce experiments in the paper 
 
 ## Swiss Roll
 
+### Ordinary prediction task (binary classification)
+
+Note that the train- and test-time augmentations can be toggled on or off, as shown below. 
+
+```python main.py --config-name=swiss_roll_classification ++dataset.prob=1.0 ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++save_dir=ignore```
+
+### Task-Independent Detection Metric
+
+```python main.py --config-name=swiss_roll_detection ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Detection Metric
+
+```python main.py --config-name=swiss_roll_task_detection ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Prediction Metric
+
+```python main.py --config-name=swiss_roll_task_direct ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+
+## Toy Circle Dataset
+To fill in
 
 ## QM9
+
+### Ordinary prediction task (regression)
+
+Note that the model can be changed, as shown below. 
+
+```python main.py --config-name=qm9_regression model=e3convnet ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++save_dir=ignore```
+
+### Task-Independent Detection Metric
+
+```python main.py --config-name=qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Detection Metric
+
+```python main.py --config-name=qm9_task_detection ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Prediction Metric
+
+```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+
+## Local QM9 - to do
+
+## MD17 - to do
+
+## OC20 - to do

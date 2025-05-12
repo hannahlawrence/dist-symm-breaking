@@ -101,7 +101,7 @@ def get_transform_operator(dataset_cfg):
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: np.random.rand() * data) #, data[1]))
+        transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1])) #, data[1]))
     elif 'swissroll' in dset_name:
         # data is batch x 3
         transform_operator = (lambda data, idx: utils.transform_swiss_roll(data, idx))
@@ -214,6 +214,7 @@ def get_dataset(cfg, dataset_dir):
         if 'atomic' in dset_name:
             p = Path(dataset_dir)
             dataset_dir = p.with_name(p.name + '_atomic')
+            os.makedirs(dataset_dir, exist_ok=True)
             base_dataset = QM9AtomicPyG(root_dir=dataset_dir)
             means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
         else:
