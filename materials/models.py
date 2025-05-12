@@ -671,8 +671,10 @@ class E3ConvNet(nn.Module):
 
     @torch._dynamo.disable
     def process_input(data):
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        if "edge_index" not in data or data["edge_index"] is None:
+            data["edge_index"] = e3tools.radius_graph(data["pos"], 5.0, data.get("batch", None))
         return data
+
 
     def forward(
         self,
@@ -682,7 +684,6 @@ class E3ConvNet(nn.Module):
         """Forward pass of the E3Conv model."""
 
         #data = self.process_input(data)
-
         # Extract edge attributes.
         pos = data["pos"]
         edge_index = data["edge_index"]
