@@ -20,6 +20,7 @@ from datetime import datetime
 import copy
 import random
 import math
+import os
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -899,3 +900,44 @@ def extract_neighborhood_graphs(data, k=5):
         graphs.append(sub_data)
 
     return graphs
+
+def remove_uncharacterized_molecules(
+    root_dir: str,
+):
+    """Remove molecules from the Atomic QM9 dataset that are uncharacterized.
+    Removing file clean-up in case multiple runs are done in parallel (may encounter file lock errors).
+    """
+    from atomic_datasets.utils import download_url
+    def is_int(string: str) -> bool:
+        try:
+            int(string)
+            return True
+        except:
+            return False
+
+    print("Dropping uncharacterized molecules.")
+    gdb9_url_excluded = "https://springernature.figshare.com/ndownloader/files/3195404"
+    gdb9_txt_excluded = download_url(gdb9_url_excluded, root_dir)
+
+    # First, get list of excluded indices.
+    excluded_strings = []
+    with open(gdb9_txt_excluded) as f:
+        lines = f.readlines()
+        excluded_strings = [line.split()[0] for line in lines if len(line.split()) > 0]
+
+    excluded_idxs = [int(idx) - 1 for idx in excluded_strings if is_int(idx)]
+
+    assert len(excluded_idxs) == 3054, (
+        f"There should be exactly 3054 excluded molecule. Found {len(excluded_idxs)}"
+    )
+
+    # Cleanup file.
+    try:
+        os.remove(gdb9_txt_excluded)
+    except OSError:
+        pass
+
+    # Now, create a list of included indices.
+    Ngdb9 = 133885
+    included_idxs = np.array(sorted(list(set(range(Ngdb9)) - set(excluded_idxs))))
+    return included_idxs, excluded_idxs
