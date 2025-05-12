@@ -370,9 +370,8 @@ def get_train_test_val_qm9_anderson_splits(dataset_dir, dataset_len, random_stat
     # adapted from https://github.com/atomicarchitects/datasets/blob/main/atomic_datasets/datasets/qm9.py#L233
 
     # atomic_datasets doesn't remove uncharacterized molecules automatically so need this
-    from atomic_datasets.datasets.qm9 import remove_uncharacterized_molecules
 
-    included_idxs, excluded_idxs = remove_uncharacterized_molecules(dataset_dir)
+    included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(dataset_dir)
 
     # Now, generate random permutations to assign molecules to training/valation/test sets.
     Nmols = len(included_idxs)

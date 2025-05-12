@@ -123,8 +123,7 @@ class QM9AtomicPyG(torch.utils.data.Dataset):
     
     #### todo add removing uncharacterized molecules to the class!!!
     def remove_uncharacterized(self):
-        from atomic_datasets.datasets.qm9 import remove_uncharacterized_molecules
-        included_idxs, excluded_idxs = remove_uncharacterized_molecules(self.root_dir)
+        included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(self.root_dir)
         return included_idxs, excluded_idxs
     
     def __getitem__(self, idx):
