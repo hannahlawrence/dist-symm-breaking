@@ -10,6 +10,7 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
+from datasets import QM9AtomicPyG
 # OC20 dataset, note you need to install fairchem
 import torch_geometric
 from torch_geometric.data import Batch
@@ -131,8 +132,12 @@ def get_label_operator(dataset_cfg, base_dataset):
         return None
     
     if 'qm9' in dset_name:
-        means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
-        label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
+        if 'atomic' in dset_name:
+            means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
+            label_operator = (lambda data: utils.get_label_from_qm9_element_atomic(data, means, stds,target = dataset_cfg.target))
+        else:
+            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+            label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
@@ -205,9 +210,15 @@ def get_dataset(cfg, dataset_dir):
     if 'qm9' in dset_name: 
         if 'local' in dset_name:
             base_dataset = EfficientLocalQM9(root=dataset_dir)
+            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+        if 'atomic' in dset_name:
+            p = Path(dataset_dir)
+            dataset_dir = p.with_name(p.name + '_atomic')
+            base_dataset = QM9AtomicPyG(root_dir=dataset_dir)
+            means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
         else:
             base_dataset = QM9(root=dataset_dir)
-        means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
@@ -225,10 +236,13 @@ def get_dataset(cfg, dataset_dir):
     #     label_operator = None
 
     # get train/test indices
-    full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
+    if 'qm9' in dset_name and 'anderson' in dataset_cfg.split_args.split_type:
+        absolute_train_indices, absolute_val_indices, absolute_test_indices = get_train_test_val_qm9_anderson_splits(dataset_dir, len(base_dataset), random_state=cfg.training.split_seed)
+    else:
+        full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
 
-    # furthermore split train into train/validation
-    absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
+        # furthermore split train into train/validation
+        absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
 
@@ -345,6 +359,43 @@ def get_validation_inds(train_size, full_train_indices, dataset_cfg, random_stat
     absolute_val_indices = [full_train_indices[i] for i in val_indices]
 
     return absolute_train_indices, absolute_val_indices
+
+def get_train_test_val_qm9_anderson_splits(dataset_dir, dataset_len, random_state=0):
+    # Anderson splits for QM9 dataset
+    # 0.1% of the data is used for testing, 0.1% for validation, and the rest for training
+    # returns training, validation and test indices
+    # The test and validation sets are chosen to be disjoint from the training set
+    # The test set is chosen to be disjoint from the training set
+    # The validation set is chosen to be disjoint from the training set
+    # adapted from https://github.com/atomicarchitects/datasets/blob/main/atomic_datasets/datasets/qm9.py#L233
+
+    # atomic_datasets doesn't remove uncharacterized molecules automatically so need this
+
+    included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(dataset_dir)
+
+    # Now, generate random permutations to assign molecules to training/valation/test sets.
+    Nmols = len(included_idxs)
+    Ntrain = 100000
+    Ntest = int(0.1 * Nmols)
+    Nval = Nmols - (Ntrain + Ntest)
+
+    # Generate random permutation.
+    np.random.seed(random_state)
+    data_permutation = np.random.permutation(Nmols)
+
+    train_indices, val_indices, test_indices, extra_indices = np.split(
+        data_permutation, [Ntrain, Ntrain + Nval, Ntrain + Nval + Ntest]
+    )
+
+    assert len(extra_indices) == 0, (
+        f"Split was inexact {len(train_indices)} {len(val_indices)} {len(test_indices)} with {len(extra_indices)} extra."
+    )
+
+    train_indices = included_idxs[train_indices]
+    val_indices = included_idxs[val_indices]
+    test_indices = included_idxs[test_indices]
+
+    return train_indices, val_indices, test_indices
 
 def get_datasets_from_inds(absolute_inds, dataset):
     train_set = torch.utils.data.Subset(dataset, absolute_inds['train'])

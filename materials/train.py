@@ -100,6 +100,19 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             val_losses.append(epoch_val_loss)
 
+            # checkpoint for best val loss so far in case training doesn't finish
+            if save_dir is not None and (epoch == 0 or epoch_val_loss < min(val_losses[:-1])):
+                best_checkpoint_path = os.path.join(save_dir, 'model.pt')
+                torch.save({
+                    'epoch': epoch,
+                    'model_state_dict': copy.deepcopy(model.state_dict()),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'results': {
+                        'epoch_val_loss': epoch_val_loss,
+                        'epoch': epoch
+                    }
+                }, best_checkpoint_path)
+
             if train_viz_function is not None:
                 train_viz_function(model=model, dataloader=dataloaders['val'], savename=os.path.join(last_two_levels(save_dir), f'val_viz_epoch_{epoch}.pdf'))
         else:
@@ -113,12 +126,14 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             
 
         # Convert to epoch-level metrics
-        epoch_train_loss = running_loss / num_train_batch
+        #epoch_train_loss = running_loss / num_train_batch
+        # report on eval set
+        epoch_train_loss, epoch_train_criteria = evaluate_model(model=model, val_loader=dataloaders['train'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
         train_losses.append(epoch_train_loss)
 
         for ac_name, _ in aux_criteria.items():
-            epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
-            train_aux_criteria[ac_name].append(epoch_train_criteria)
+            #epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
+            train_aux_criteria[ac_name].append(epoch_train_criteria[ac_name])
             val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
             test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
         
