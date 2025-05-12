@@ -199,7 +199,9 @@ def canonicalize_toy_circle(data, method="unit"):
     Normalizes each 2D point to unit norm, then applies a scaling method.
 
     Parameters:
-    - data (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+    - data (tuple of length 2):
+        first is a (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+        second is either a single label or a batch of labels
     - method (str): Scaling method. Options:
         - "unit": Keep unit norm.
         - "random": Scale using a deterministic pseudo-random factor in [0,1] based on hashing.
@@ -211,33 +213,38 @@ def canonicalize_toy_circle(data, method="unit"):
 
     # Normalize all points to unit norm
     #data = data[0] # ignore the label
-    norm = torch.norm(data, dim=-1, keepdim=True)  # Compute Euclidean norm
-    unit_data = data / norm  # Normalize to lie on the unit circle
+
+    pts, labels = data
+    norm = torch.norm(pts, dim=-1, keepdim=True)  # Compute Euclidean norm
+    unit_pts = pts / norm  # Normalize to lie on the unit circle
 
     if method == "unit":
-        return unit_data  # Already normalized, return as is
+        return unit_pts, labels  # Already normalized, return as is
 
     elif method == "random":
         # Compute a deterministic pseudo-random scale in [0,1] based on a hash of the input
-        hashed = torch.sin((unit_data * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
+        hashed = torch.sin((unit_pts * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
         scale = (hashed - hashed.floor())  # Map to [0, 1]
-        return unit_data * scale  # Scale the normalized data
+        return unit_pts * scale, labels  # Scale the normalized data
 
     elif method == "adversarial":
         # Assign scale 0.5 if x < 0, else 1.0
         # change next line if batch to unit_data[:, 0:1]
         # scale = torch.where(unit_data < 0, 0.5, 1.0)  # 
-        if unit_data[0] < 0:
+        if unit_pts[0] < 0:
             scale = 0.5
         else:
             scale = 1.0 
         # Extract x, scale accordingly
-        return unit_data * scale  # Scale the normalized data
+        return unit_pts * scale, labels  # Scale the normalized data
 
     else:
         raise ValueError(f"Unknown method: {method}")
 
 def transform_swiss_roll_batch(data, idx):
+    # out of date - should include batch of labels
+    # but, this fxn is unused, so no need to update yet
+
      # Suppose data is your (batch, 3) tensor on some device
     # e.g., data = torch.randn(batch_size, 3, device=device)
 
@@ -251,27 +258,30 @@ def transform_swiss_roll_batch(data, idx):
 def transform_swiss_roll(data, idx):
     # is NOT memoized - different transform each time
 
+    # INCLUDES label
+
      # Suppose data is your (batch, 3) tensor on some device
     # e.g., data = torch.randn(batch_size, 3, device=device)
 
     # Sample 0 or 1 with equal probability for each batch element
-    random_bit = torch.randint(0, 2, [1]).to(data.device)
+    coords = data[0]
+    random_bit = torch.randint(0, 2, [1]).to(coords.device)
 
     # Set the last coordinate (i.e., column 2) to the sampled values
-    data[2] = random_bit
+    coords[2] = random_bit
 
-    return data
-
+    return coords, data[1]
 
 
 def canonicalize_swiss_roll(data, idx, method=None):
+    points, labels = data
     if method == 'vanilla':
-        data[:, 2] = 0.0 # vanilla swiss roll
+        points[:, 2] = 0.0 # vanilla swiss roll
     elif method == 'label':
-        data[:, 2] = idx.float() # z the same as label
+        points[:, 2] = idx.float() # z the same as label
     else:
         raise ValueError(f"Unknown method: {method}")
-    return data
+    return points, labels
 
 def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
     # the problem is that this function is not using the dataloader, which is unfortunately what it should do
