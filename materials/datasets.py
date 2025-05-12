@@ -151,13 +151,14 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
     Parameters:
         base_dataset (torch.utils.data.Dataset): the base dataset to be transformed
 
-        transform_operator (function): operator that applies the transform to an element of base_dataset (excluding the label). note that this operator should be deterministic; for example, a new rotation should not be randomly drawn every time the transform_operator is called. for this reason, transform_operator should also accept idx (the index in the dataset) as input
+        transform_operator (function): operator that applies the transform to an element of base_dataset (NOW INCLUDING the label). 
+            one may or may not want this operator to be deterministic; for example, a new rotation may or may not be randomly drawn every time the transform_operator is called. for this reason, transform_operator  also accepts idx (the index in the dataset) as input
 
         transformed_class_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform
 
     """
     # transform_operator can do the precomputed rotation stuff
-    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5, rotate_everything=False):
+    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5, rotate_everything=False, ignore_label=True):
         super().__init__()
 
         self.base_dataset = base_dataset
@@ -177,6 +178,7 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
         self.transformed_mask = transformed_mask
 
         self.rotate_everything = rotate_everything
+        self.ignore_label = ignore_label
 
     def __len__(self):
         return len(self.base_dataset)
@@ -194,6 +196,13 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
             if self.rotate_everything:
                 data = self.transform_operator(data, idx)
             label = 0
+
+        if self.ignore_label:
+            try:
+                if isinstance(data, (list, tuple)) and len(data) > 1:
+                    data = data[0]
+            except TypeError:
+                pass
 
         return data, label
 
@@ -260,8 +269,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
     Parameters:
         base_dataset (torch.utils.data.Dataset): the base dataset to be transformed. already includes the labels!
 
-        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values. if None, no labels are made!
-
         mismatched_pair_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform. defaults to 0.5
 
     """
@@ -286,8 +293,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
 
         self.permutation_of_inds = np.random.permutation(dataset_size)
 
-        #self.label_operator = label_operator
-
     def __len__(self):
         return len(self.base_dataset)
 
@@ -299,7 +304,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
             # 1: compute permutation
             label_ind = self.permutation_of_inds[idx]
             y = self.base_dataset[label_ind][1]
-            #_, y = self.label_operator(self.base_dataset[label_ind])
             label = 1
         else:
             # just get label, and return (data, label), class [0 or 1]
@@ -359,17 +363,16 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
 
-        if self.label_operator is not None:
-            data, label = self.label_operator(data)
-        
+        # changed order so that label_operator is last!
         for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
                 data = transform_operator(data, idx)
 
-        if self.label_operator is None:
-            return data
-        else:
+        if self.label_operator is not None:
+            data, label = self.label_operator(data)
             return data, label
+        else:
+            return data
 
 
 class DetectRotatedQM9Dataset(QM9):

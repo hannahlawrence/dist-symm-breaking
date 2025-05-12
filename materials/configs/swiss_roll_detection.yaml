@@ -1,7 +1,7 @@
 defaults:
   - _self_
-  - dataset: qm9_detection
-  - model: transformer
+  - dataset: swiss_roll_detection
+  - model: mlp_for_swissroll
   - training: swiss_roll_training
   - pvalue: default_pvalue
 
