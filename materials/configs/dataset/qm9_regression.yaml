@@ -1,7 +1,7 @@
 defaults:
   - split_args: full_ds_20_20_80_no_CV
 
-name: "qm9" # or md17
+name: "qm9_atomic" # or md17
 directory_name: "qm9"
 task: "regression" #"detect_transform" # 
 randomized_transform: True
