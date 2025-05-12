@@ -662,6 +662,10 @@ class SwissRollDataset(Dataset):
 
         save_name = os.path.join(root, f'swiss_roll-prob_{prob}-z_relate_to_xy_{z_relate_to_xy}-num_samples_{num_samples}-max_r_{max_r}.pt')
 
+        # hack to make consistent (HL)
+        if self.z_relate_to_zy:
+            self.prob = 1 - self.prob
+
         if os.path.exists(save_name) and not regen:
             loaded = torch.load(save_name)
             self.data = loaded['data']
