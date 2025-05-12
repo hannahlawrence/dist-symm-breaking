@@ -125,7 +125,12 @@ class QM9AtomicPyG(torch.utils.data.Dataset):
     def remove_uncharacterized(self):
         included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(self.root_dir)
         return included_idxs, excluded_idxs
-    
+
+    ### add edge index here 
+    def add_edge_index(self, data):
+        import e3tools
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+
     def __getitem__(self, idx):
         sample = self.dataset[idx]
         sample = torch_geometric.data.Data(
@@ -134,6 +139,7 @@ class QM9AtomicPyG(torch.utils.data.Dataset):
             y=self.reorder_properties(sample['properties']).unsqueeze(0)
         )
         
+        self.add_edge_index(sample) 
         if self.transform:
             sample = self.transform(sample)
         return sample
