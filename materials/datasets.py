@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17
+from atomic_datasets import QM9 as QM9Atomic
 from torch_geometric.loader import DataLoader
 from torch.utils.data import Dataset
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
@@ -19,6 +20,7 @@ import random
 import os
 import torch_geometric
 import matplotlib.pyplot as plt
+from typing import Optional, Callable
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -81,7 +83,60 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
         return self.data_list[idx]
 
     
+class QM9AtomicPyG(torch.utils.data.Dataset):
+    """QM9 dataset in PyTorch Geometric format."""
 
+    def __init__(self, root_dir, start_index = None, end_index = None,transform: Optional[Callable] = None):
+        super(QM9AtomicPyG, self).__init__()
+        self.dataset = QM9Atomic(root_dir, start_index, end_index, check_with_rdkit=False)
+        self.transform = transform
+        self.root_dir = root_dir
+        self.included_idxs, self.excluded_idxs = self.remove_uncharacterized()
+
+    def __len__(self):
+        return len(self.dataset)
+
+    @staticmethod
+    def reorder_properties(prop_dict):
+        target_names = [
+            "mu", "alpha", "homo", "lumo", "gap", "r2", "zpve",
+            "U0", "U", "H", "G", "Cv",
+            "U0_atom", "U_atom", "H_atom", "G_atom", "A", "B", "C",
+        ]
+
+        name_to_key = {
+            "U0": "u0", "U": "u298", "H": "h298", "G": "g298", "Cv": "cv",
+            "U0_atom": "u0_atom", "U_atom": "u298_atom", "H_atom": "h298_atom", "G_atom": "g298_atom",
+            "A": "A", "B": "B", "C": "C",
+            "mu": "mu", "alpha": "alpha", "homo": "homo", "lumo": "lumo",
+            "gap": "gap", "r2": "r2", "zpve": "zpve"
+        }
+
+        values = []
+        for name in target_names:
+            key = name_to_key[name]
+            if key not in prop_dict:
+                raise KeyError(f"Missing key '{key}' for target '{name}' in property dictionary.")
+            values.append(prop_dict[key])
+
+        return torch.as_tensor(values,dtype=torch.float32)
+    
+    #### todo add removing uncharacterized molecules to the class!!!
+    def remove_uncharacterized(self):
+        included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(self.root_dir)
+        return included_idxs, excluded_idxs
+    
+    def __getitem__(self, idx):
+        sample = self.dataset[idx]
+        sample = torch_geometric.data.Data(
+            pos=torch.as_tensor(sample["nodes"]["positions"],dtype=torch.float32),
+            z=torch.as_tensor(sample["nodes"]["species"],dtype=torch.long),
+            y=self.reorder_properties(sample['properties']).unsqueeze(0)
+        )
+        
+        if self.transform:
+            sample = self.transform(sample)
+        return sample
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """

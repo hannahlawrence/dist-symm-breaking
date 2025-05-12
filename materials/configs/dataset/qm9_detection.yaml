@@ -15,7 +15,10 @@ augment_args:
   train: True
   val: True # can modulate these...
   test: True
+split_args:
+  split_type: "random" # or "anderson"
 num_classes: 2 #12 2 # used for the model; changes depending on task! 
 num_inputs: 14 # may be used for the model 
 num_inputs_without_pos: 1 #11 # may be used for the model 
 max_nodes: 29
+target: "U0"
