@@ -124,12 +124,14 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             
 
         # Convert to epoch-level metrics
-        epoch_train_loss = running_loss / num_train_batch
+        #epoch_train_loss = running_loss / num_train_batch
+        # report on eval set
+        epoch_train_loss, epoch_train_criteria = evaluate_model(model=model, val_loader=dataloaders['train'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
         train_losses.append(epoch_train_loss)
 
         for ac_name, _ in aux_criteria.items():
-            epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
-            train_aux_criteria[ac_name].append(epoch_train_criteria)
+            #epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
+            train_aux_criteria[ac_name].append(epoch_train_criteria[ac_name])
             val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
             test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
         
