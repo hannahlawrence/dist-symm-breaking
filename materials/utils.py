@@ -514,53 +514,49 @@ def smush_for_MLP(tensor_list):
     return torch.cat(flattened, dim=1)
 
 # Data Preparation
-def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
+def preprocess(data, dataset_type="qm9", max_nodes=29, filter_mol='None', needs_edge_index=False):
     """
-    Converts data to padded batch format with mask.
+    Converts data to padded batch format with mask. 
+    Note the edge_index for if it's a graph based model with the QM9 dataset.
     """
 
-    if dataset_type == "qm9_e3nn" or "qm9_atomic":
-        import e3nn
+    if dataset_type == "qm9_e3nn" or (dataset_type == "qm9_atomic" and needs_edge_index):
         import e3tools
-        # second argument corresponds to the maximum radius, default is 5.0
-        # don't use bond_mask for now, see https://github.com/prescient-design/e3tools/blob/main/examples/train_qm9.py#L100
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        data.edge_index = e3tools.radius_graph(data.pos, 5.0, data.batch)
         return data
+
     if dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
-    if dataset_type == "qm9" or dataset_type == "local_qm9" or dataset_type == "qm9_atomic":
-        # changing to just use atom types for now 
-        node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
+
+    if dataset_type in ["qm9", "local_qm9", "qm9_atomic"]:
+        node_feats = torch.cat((data.z[:, None], data.pos), dim=1)
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
+
     elif dataset_type == "md17":
-        # For this task, we just need the positions of the atoms
-        pos = data.pos  # Positions of atoms (num_nodes, 3)
-        atom_types = data.z
-        node_features = torch.cat((atom_types[:,None],pos), 1)
-        # Use `to_dense_batch` to group features by batch
+        node_features = torch.cat((data.z[:, None], data.pos), dim=1)
         node_features, mask = to_dense_batch(node_features, batch=data.batch)
         return node_features, mask
+
     elif dataset_type == "oc20":
-        # filter for catalyst/part of substrate, only applied to oc20
         if filter_mol != 'None':
-            pos = data.pos[torch.where(data.tags==filter_mol)]
-            atom_types = data.atomic_numbers[torch.where(data.tags==filter_mol)]
-            batch = data.batch[torch.where(data.tags==filter_mol)]
+            mask = data.tags == filter_mol
+            pos = data.pos[mask]
+            atom_types = data.atomic_numbers[mask]
+            batch = data.batch[mask]
         else:
             pos = data.pos
             atom_types = data.atomic_numbers
             batch = data.batch
-        #pos = data.pos
-        #atom_types = data.atomic_numbers
-        #batch = data.batch
-        node_features = torch.cat((atom_types[:,None],pos), 1)
-        # Use `to_dense_batch` to group features by batch
+
+        node_features = torch.cat((atom_types[:, None], pos), dim=1)
         node_features, mask = to_dense_batch(node_features, batch=batch)
         return node_features, mask
-    elif dataset_type == 'toycircle':
+
+    elif dataset_type == "toycircle":
         return data
+
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
 
@@ -939,12 +935,6 @@ def remove_uncharacterized_molecules(
     assert len(excluded_idxs) == 3054, (
         f"There should be exactly 3054 excluded molecule. Found {len(excluded_idxs)}"
     )
-
-    # Cleanup file.
-    try:
-        os.remove(gdb9_txt_excluded)
-    except OSError:
-        pass
 
     # Now, create a list of included indices.
     Ngdb9 = 133885
