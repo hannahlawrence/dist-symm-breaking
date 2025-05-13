@@ -936,12 +936,6 @@ def remove_uncharacterized_molecules(
         f"There should be exactly 3054 excluded molecule. Found {len(excluded_idxs)}"
     )
 
-    # Cleanup file.
-    try:
-        os.remove(gdb9_txt_excluded)
-    except OSError:
-        pass
-
     # Now, create a list of included indices.
     Ngdb9 = 133885
     included_idxs = np.array(sorted(list(set(range(Ngdb9)) - set(excluded_idxs))))
