@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 from torch_geometric.transforms import SamplePoints
 
 
-# ModelNet = torch_geometric.datasets.ModelNet(root='data/ModelNet40', name='40', transform=SamplePoints(1024, include_normals=False))
+
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -128,7 +128,29 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
     def get(self, idx):
         return self.data_list[idx]
 
-    
+class ModelNetDataset(Dataset):
+    def __init__(self, root, name='40', transform=None, classes=None):
+        self.root = root
+        self.name = name
+        self.transform = transform
+        self.classes = classes
+        
+        self.base_dataset = ModelNet(root=root, name=name, transform=transform)
+        
+        if classes is not None:
+            if isinstance(classes, (int, np.integer)):
+                classes = [classes]
+            indices = torch.where(torch.tensor([label in classes for label in self.base_dataset.data.y]))[0]
+            self.data = self.base_dataset[indices]
+        else:
+            self.data = self.base_dataset
+            
+    def __len__(self):
+        return len(self.data)
+        
+    def __getitem__(self, idx):
+        data = self.data[idx]
+        return data
 
 
 class MetaDetectionDataset(torch.utils.data.Dataset):

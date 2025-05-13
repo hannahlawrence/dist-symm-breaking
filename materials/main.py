@@ -22,11 +22,11 @@ from sklearn.model_selection import train_test_split
 import time
 from torch.utils.data import Subset
 from pathlib import Path
-from torch_geometric.transforms import SamplePoints
+import torch_geometric.transforms as T
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -213,7 +213,12 @@ def get_dataset(cfg, dataset_dir):
         means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
     elif dset_name == 'modelnet':
         # mol_name ="40" or "10"  samplesize = 1024
-        base_dataset = ModelNet(root=dataset_dir, name=dataset_cfg.mol_name, transform=SamplePoints(dataset_cfg.num_sample_points, include_normals=False))
+        transform = T.Compose([
+                T.NormalizeScale(),        
+                T.SamplePoints(dataset_cfg.num_sample_points, include_normals=False),      
+            ])
+        base_dataset = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
+        print(len(base_dataset))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
@@ -741,6 +746,7 @@ def main(cfg):
         dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
         basic_model_functionality(dataloaders, cfg, save_dir, criterion=criterion, aux_criteria=aux_criteria)
+        print("classes", cfg.dataset.classes)
 
     # stop profiler
     libcudart.cudaProfilerStop()
