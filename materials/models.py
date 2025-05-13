@@ -424,15 +424,13 @@ class TransformerForModelNet(nn.Module):
         """
         # directly use position data, no need to preprocess
         pos_feats, mask = preprocess(data, dataset_type='modelnet') # [batch_size, num_sample_points, 3]
-        # print('pos_feats', pos_feats.shape)
-        # position feature embedding
         if self.use_all_encoding:
             x = self.pos_embedding(pos_feats) + self.all_encoding  # broadcast to batch dimension
         else:
             x = self.pos_embedding(pos_feats)
 
         # apply Transformer
-        out = self.transformer(x)  # no need for mask, all points are valid
+        out = self.transformer(x, src_key_padding_mask=~mask if mask is not None else None)  # no need for mask, all points are valid
         # print('out', out.shape)
         # pooling (average over all points)
         pooled = out.mean(dim=1)  # [batch_size, hidden_dim]
@@ -443,7 +441,6 @@ class TransformerForModelNet(nn.Module):
     def get_embedding(self, data, **kwargs):
         # directly use position data
         pos_feats = data.pos
-        
         # position feature embedding
         if self.use_all_encoding:
             x = self.pos_embedding(pos_feats) + self.all_encoding
@@ -1279,23 +1276,23 @@ def get_graph_feature_cross(x, k=20, idx=None, mask=None):
     return feature
 
 class VNSmall(nn.Module):
-    def __init__(self, n_knn=20, pooling="max"):
+    def __init__(self, n_knn=20, hidden_dim=64, pooling="max"):
         super().__init__()
         self.n_knn = n_knn
         self.pooling = pooling
-        self.conv_pos = VNLinearLeakyReLU(3, 64 // 3, dim=5, negative_slope=0.0)
-        self.conv1 = VNLinearLeakyReLU(64 // 3, 64 // 3, dim=4, negative_slope=0.0)
-        self.bn1 = VNBatchNorm(64 // 3, dim=4)
-        self.conv2 = VNLinearLeakyReLU(64 // 3, 12 // 3, dim=4, negative_slope=0.0)
+        self.conv_pos = VNLinearLeakyReLU(3, hidden_dim // 3, dim=5, negative_slope=0.0)
+        self.conv1 = VNLinearLeakyReLU(hidden_dim // 3, hidden_dim // 3, dim=4, negative_slope=0.0)
+        self.bn1 = VNBatchNorm(hidden_dim // 3, dim=4)
+        self.conv2 = VNLinearLeakyReLU(hidden_dim // 3, 12 // 3, dim=4, negative_slope=0.0)
         self.dropout = nn.Dropout(p=0.5)
 
         if self.pooling == "max":
-            self.pool = VNMaxPool(64 // 3)
+            self.pool = VNMaxPool(hidden_dim // 3)
         elif self.pooling == "mean":
             self.pool = mean_pool
 
         # use one linear layer to predict the output
-        self.conv = VNLinear(3, 12 // 3)
+        # self.conv = VNLinear(3, 12 // 3)
 
     def forward(self, point_cloud, labels=None, mask=None):
         point_cloud = point_cloud.unsqueeze(1)
@@ -1308,7 +1305,7 @@ class VNSmall(nn.Module):
         out = self.bn1(self.conv1(point_cloud), mask)
         out = self.conv2(out)
 
-        out = self.dropout(out)
+        # out = self.dropout(out)
 
         # out = self.pool(self.conv(feat))
         # out = self.dropout(out)
@@ -1317,9 +1314,9 @@ class VNSmall(nn.Module):
 
 
 class PointcloudCanonFunction(nn.Module):
-    def __init__(self, n_knn=5, pooling="max"):
+    def __init__(self, n_knn=5, hidden_dim=64, pooling="max"):
         super().__init__()
-        self.model = VNSmall(n_knn, pooling)
+        self.model = VNSmall(n_knn, hidden_dim, pooling)
 
     def forward(self, points, mask=None):
         vectors = self.model(points, mask)

@@ -162,7 +162,6 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
     
     dev = data.pos.device
     rotation_matrix_torch = torch.tensor(rotation.as_matrix(), dtype=torch.float32, device=dev)
-
     # Step 4: Apply the rotation matrix
     rotated_positions = torch.einsum('ij,nj->ni', rotation_matrix_torch, data.pos) #torch.matmul(points, rotation_matrix_torch.T)
 
@@ -518,7 +517,7 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
     elif dataset_type == 'toycircle':
         return data
     elif dataset_type == 'modelnet':
-        pos, mask = to_dense_batch(data.pos, batch=data.batch)
+        pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=1024)
         return pos, mask
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")

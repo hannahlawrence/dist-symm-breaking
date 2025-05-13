@@ -4,6 +4,7 @@ import numpy as np
 import pickle
 import time
 import copy
+import math
 
 import torch
 import torch.nn as nn
@@ -61,6 +62,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
         running_loss = 0.0
         running_aux_criteria = new_empty_dict(aux_criteria, value=0) 
+
         model.train()
         for batch in dataloaders['train']:
             data, expected = batch
@@ -79,11 +81,13 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     data = apply_canon_just_to_data(canon_model, data)
 
             outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
-            
+
             loss = criterion(outputs, expected) 
+
 
             loss.backward()
             optimizer.step()
+
             running_loss += loss.item()
             with torch.no_grad():
                 for ac_name, aux_criterion in aux_criteria.items(): # compute auxiliary metrics for this batch, add to running total
