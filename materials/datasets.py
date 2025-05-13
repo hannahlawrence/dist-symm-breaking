@@ -21,6 +21,7 @@ import os
 import torch_geometric
 import matplotlib.pyplot as plt
 from typing import Optional, Callable
+from glob import glob
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -81,6 +82,38 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
 
     def get(self, idx):
         return self.data_list[idx]
+    
+class QM7TensorDataset(torch_geometric.data.Dataset):
+    """
+    Data from QM7b https://www.nature.com/articles/s41597-019-0157-8/tables/2 CCSD level.
+    Loads data directly from .xyz files into list.  
+    
+    """
+    def __init__(self, file_dir, pattern = "molecule*.xyz", transform=None, pre_transform=None):
+        super().__init__()
+        self.file_dir = file_dir
+        self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
+        # maybe shouldn't load into memory here but the dataset isn't that big atm
+        self.data_list = [utils.parse_qm7_xyz_to_data(f) for f in self.files]
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.data_list)
+    
+    def __getitem__(self, idx):
+        """
+        Args:
+            idx (int): Index of the data sample.
+        
+        Returns:
+            sample (Data): The data sample at the given index.
+        """
+        sample = self.data_list[idx]
+        
+        if self.transform:
+            sample = self.transform(sample)
+        
+        return sample
 
     
 class QM9AtomicPyG(torch.utils.data.Dataset):

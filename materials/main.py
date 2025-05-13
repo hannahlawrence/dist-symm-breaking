@@ -26,7 +26,7 @@ from pathlib import Path
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, QM7TensorDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -96,10 +96,19 @@ def get_transform_operator(dataset_cfg):
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
     if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
+        ### TODO MD17 forces and energies should be equivariant
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+    # TODO implement rotation version for QM7, here we have vectors and rank 2 tensors!!!
+    ### maybe would be best to just rotate everything for consistency and then we don't have to worry
+    ### about passing in the target???
+    elif 'qm7' in dset_name:
+        if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
+            transform_operator = (lambda data, idx: utils.randomized_rotation_qm7(data, idx, fixed_quaternions))
+        else:
+            transform_operator = (lambda data, idx: utils.memoized_rotation_qm7(data, idx, fixed_quaternions))
     elif 'toycircle' in dset_name:
         transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1])) #, data[1]))
     elif 'swissroll' in dset_name:
@@ -138,6 +147,10 @@ def get_label_operator(dataset_cfg, base_dataset):
         else:
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
+    elif 'qm7' in dset_name:
+        means, stds = utils.get_qm7_means_stds(base_dataset,dataset_cfg.target)
+        label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target))
+        # label operator
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
@@ -182,6 +195,9 @@ def get_canonicalize_operator(dataset_cfg):
         else:
             method = 'closest'
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
+    elif 'qm7' in dset_name:
+        #TODO implement multiple equivariant options for this/align with the dipole moment?
+        canonicalize_operator = None
     elif dset_name == 'md17':
         canonicalize_operator = None    
     elif dset_name == 'oc20':
@@ -220,6 +236,9 @@ def get_dataset(cfg, dataset_dir):
         else:
             base_dataset = QM9(root=dataset_dir)
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+    elif 'qm7' in dset_name:
+        base_dataset = QM7TensorDataset(root=dataset_dir)
+        # TODO do we need to standardize? not sure
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
