@@ -67,9 +67,9 @@ To fill in
 
 ### Ordinary prediction task (regression)
 
-Note that the model can be changed, as shown below. 
+Note that the model can be changed, as shown below. Using the qm9_atomic dataset, we are using anderson splits, the property can be changed by changing dataset.target.
 
-```python main.py --config-name=qm9_regression model=e3convnet ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++save_dir=ignore```
+```python main.py --config-name=qm9_regression model=e3convnet ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++dataset.name='qm9_atomic' +dataset.split_args.split_type='anderson' ++dataset.target='U0' ++save_dir=ignore```
 
 ### Task-Independent Detection Metric
 
