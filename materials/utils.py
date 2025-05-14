@@ -640,6 +640,10 @@ def new_empty_dict(existing_dict, value=[]):
     new_dict = {}
     for ky, _ in existing_dict.items():
         new_dict[ky] = value
+        if hasattr(value, 'copy'):
+            new_dict[ky] = value.copy()
+        else:
+            new_dict[ky] = value  
     return new_dict
 
 def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
@@ -814,7 +818,7 @@ def get_label_from_qm7_element(data, means, stds, target="dipole"):
     if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
         raise ValueError(f"Unsupported target: {target}")
     val = getattr(data,target)
-    label = (val-means)/stds
+    label = (val[0,:]-means[0,:])/stds[0,:]
     return data, label
 
 def get_label_from_md17_element(data, means, stds):

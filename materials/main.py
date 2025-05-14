@@ -316,6 +316,20 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
+        elif 'qm7' in dset_name:
+            # per component logging for dipole (would need to change for other tensors)
+            aux_criteria = {
+                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[0].item()),
+                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[1].item()),
+                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[2].item()),
+                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])).item())
+            }
+            val = means[0]
+            formatted_means = ", ".join(f"{x:.2f}" for x in val)
+            val = stds[0]
+            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+            print('means', formatted_means)
+            print('stds', formatted_stds)
         elif 'toycircle' in dset_name or 'swissroll' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
@@ -444,6 +458,7 @@ def get_model(model_cfg):
 
     if "E3" in model_cfg.name:
         model = torch.compile(model,fullgraph=True,dynamic=True)
+    
     return model.to(device)
 
 def get_canon_model(cfg):
