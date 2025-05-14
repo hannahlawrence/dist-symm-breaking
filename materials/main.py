@@ -237,7 +237,8 @@ def get_dataset(cfg, dataset_dir):
             base_dataset = QM9(root=dataset_dir)
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
     elif 'qm7' in dset_name:
-        base_dataset = QM7TensorDataset(root=dataset_dir)
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir)
+        means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
         # TODO do we need to standardize? not sure
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
@@ -424,7 +425,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
     return train_set, val_set, test_set
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or 'qm7' in dataset_type:
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader

@@ -577,12 +577,17 @@ def preprocess(data, dataset_type="qm9", max_nodes=29, filter_mol='None', needs_
         data.edge_index = e3tools.radius_graph(data.pos, 5.0, data.batch)
         return data
 
-    if dataset_type == "qm9_point_clouds":
+    elif dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
 
-    if dataset_type in ["qm9", "local_qm9", "qm9_atomic"]:
+    elif dataset_type in ["qm9", "local_qm9", "qm9_atomic"]:
         node_feats = torch.cat((data.z[:, None], data.pos), dim=1)
+        node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
+        return node_features, mask
+    
+    elif dataset_type == "qm7":
+        node_feats = torch.cat((data.z, data.pos), dim=1)
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
 
@@ -1096,11 +1101,11 @@ def parse_qm7_xyz_to_data(filepath):
         positions.append(coords)
 
     pos = torch.tensor(positions, dtype=torch.float32)
-    x = torch.tensor(atomic_nums, dtype=torch.long).unsqueeze(1)
+    z = torch.tensor(atomic_nums, dtype=torch.long).unsqueeze(1)
     name = os.path.splitext(os.path.basename(filepath))[0]
 
     data = torch_geometric.data.Data(
-        x=x,
+        z=z,
         pos=pos,
         alpha_iso=alpha_iso,
         alpha_aniso=alpha_aniso,
