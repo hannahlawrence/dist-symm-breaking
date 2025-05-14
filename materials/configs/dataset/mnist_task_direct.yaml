@@ -1,0 +1,29 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV
+
+name: "MNIST"
+directory_name: "MNIST"
+task: "task_dependent" 
+detection_args: None
+  # transformed_class_balance: 0.5 # is this used??
+filter_mol: None
+task_dependent_args:
+  binary_detection: False
+  mismatched_pair_balance: 0.5 # only used for binary detection
+  c_args:
+    learned: True # set to backprop through c, or just use initialization
+    init_nz: True
+    name: "RotationEquivariantClassifier"
+    model_args: 
+      ignore: None
+
+augment_args:
+  do_augment: False
+  canonicalize: 1.0 # if do_augment, how much of dataset to canonicalize
+  canonicalize_method: "vanilla" #"vanilla" #"label"
+  transform: 1.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  train: True
+  val: True # can modulate these...
+  test: True
+num_classes: 10 #12 2 # used for the model; changes depending on task! 
+y_dim: 10

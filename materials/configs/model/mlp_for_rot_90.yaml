@@ -1,0 +1,11 @@
+name: "CustomMLP"
+model_args:
+  input_features: 4 # should just be 1 really, but can't backprop through argmax
+  output_features: ${dataset.num_classes}
+  hidden_features: 64
+  num_layers: 4
+  dropout: 0.1
+do_add: False
+
+
+# did the transformer ever use dropout? should it?
