@@ -583,6 +583,10 @@ def new_empty_dict(existing_dict, value=[]):
     new_dict = {}
     for ky, _ in existing_dict.items():
         new_dict[ky] = value
+        if hasattr(value, 'copy'):
+            new_dict[ky] = value.copy()
+        else:
+            new_dict[ky] = value  
     return new_dict
 
 def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
