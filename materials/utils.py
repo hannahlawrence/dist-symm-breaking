@@ -340,6 +340,27 @@ def classification_loss(outputs, targets):
   test_acc = 100 * correct / total
   return test_acc
 
+def classification_loss_per_class(outputs, targets):
+    # outputs is batch x num_classes
+    # targets is batch, array of integers
+    total = targets.size(0)
+    _, predicted = torch.max(outputs, 1)
+    
+    unique_labels = torch.unique(targets)
+    acc_dict = {}
+    
+    for label in unique_labels:
+        mask = (targets == label)
+        if mask.sum() > 0:  
+            class_correct = ((predicted == targets) & mask).sum().item()
+            class_total = mask.sum().item()
+            class_acc = 100 * class_correct / class_total
+            acc_dict[label.item()] = class_acc
+    
+    return acc_dict
+
+
+
 def apply_canon_to_pair(canon_model, data):
     # data is a pair of x, y
     x, y = data
@@ -540,11 +561,14 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
     padded_x = pad_features(data, max_nodes=max_nodes, input_dim=input_dim)
     return padded_x
 
+
 def new_empty_dict(existing_dict, value=[]): 
-    # make a new dictionary with the same keys as existing_dict and each value equal to value
     new_dict = {}
     for ky, _ in existing_dict.items():
-        new_dict[ky] = value
+        if hasattr(value, 'copy'):
+            new_dict[ky] = value.copy()
+        else:
+            new_dict[ky] = value  
     return new_dict
 
 def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
@@ -630,8 +654,10 @@ def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
         label = (data.y[0, prop_idx] - means[0,:]) / stds[0,:]
         return data, label
 
-def get_label_from_modelnet_element(data, idx):
-    label = data[idx].y
+def get_label_from_modelnet_element(data):
+    # print('data', data)
+    label = data.y
+    label = label.squeeze()
     return data, label
 
 
