@@ -316,6 +316,13 @@ def get_dataset(cfg, dataset_dir):
         elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'MNIST' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
+            if dataset_cfg.task == 'classification':
+                aux_criteria = {
+    'accuracy': (lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0)),
+    **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
+        100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
+        if (targets == label).sum().item() > 0 else 0.0)
+       for label in range(dataset_cfg.num_classes)}
 
     return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
