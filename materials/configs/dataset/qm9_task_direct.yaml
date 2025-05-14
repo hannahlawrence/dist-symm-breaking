@@ -17,8 +17,8 @@ task_dependent_args:
     name: "E3ConvNet"
     model_args:
       irreps_out: 2x1e #1x0e + 1x1e + 1x2e
-      irreps_hidden: 16x0e + 4x1o #64x0e + 16x1o
-      irreps_sh: 1x0e + 1x1o
+      irreps_hidden: 16x0e + 4x1e #64x0e + 16x1o
+      irreps_sh: 1x0e + 1x1e
       num_layers: 3
       edge_attr_dim: 16 #64
       atom_type_embedding_dim: 16 #64
@@ -39,4 +39,4 @@ num_inputs_without_pos: 1 #11 # may be used for the model
 max_nodes: 29
 target: "U0"
 split_args:
-  split_type: "random"
+  split_type: "anderson"

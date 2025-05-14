@@ -18,7 +18,7 @@ augment_args:
   val: False # can modulate these...
   test: False
 split_args:
-  split_type: "random" # or "anderson"
+  split_type: "anderson" # or "anderson"
 num_classes: 1 #12 # 2 # used for the model; changes depending on task! 
 num_inputs: 14 # may be used for the model 
 num_inputs_without_pos: 1 #11 # may be used for the model 
