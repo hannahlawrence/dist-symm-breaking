@@ -460,7 +460,7 @@ class C2LiftLayer(nn.Module):
             nn.ReLU(inplace=True),
         )   
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         x0 = x
         x_ = x[:, :2]
         x_flip = 1 - x[:, 2]
@@ -492,7 +492,7 @@ class C2EMLP(nn.Module):
         
         return torch.stack(weights_bank, dim=0)
 
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         batch_size = x.shape[0]
         
         weights_bank = self.generate_weights_bank()  # [2, 1, n_output, n_input*2]
@@ -724,6 +724,9 @@ class E3ConvNet(nn.Module):
 
         global_attr = self.output_head(global_attr)
 
+        # print('global_attr', global_attr.shape)
+        # print('global_attr first few', global_attr[0:3])
+
         if self.for_canon:
             gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
             # reshape?
@@ -914,7 +917,7 @@ class NonLinear(nn.Module):
         self.layer1 = nn.Linear(input, hidden)
         self.layer2 = nn.Linear(hidden, output_size)
 
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         x = F.gelu(self.layer1(x))
         x = self.layer2(x)
         return x
@@ -1095,7 +1098,7 @@ class VNLinear(nn.Module):
         super(VNLinear, self).__init__()
         self.map_to_feat = nn.Linear(in_channels, out_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1126,7 +1129,7 @@ class VNSoftplus(nn.Module):
             self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
         self.negative_slope = negative_slope
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1149,7 +1152,7 @@ class VNLeakyReLU(nn.Module):
             self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
         self.negative_slope = negative_slope
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1175,7 +1178,7 @@ class VNLinearLeakyReLU(nn.Module):
         else:
             self.map_to_dir = nn.Linear(in_channels, out_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1208,7 +1211,7 @@ class VNLinearAndLeakyReLU(nn.Module):
         if use_batchnorm != 'none':
             self.batchnorm = VNBatchNorm(out_channels, dim=dim, mode=use_batchnorm)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1259,7 +1262,7 @@ class VNMaxPool(nn.Module):
         super(VNMaxPool, self).__init__()
         self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1409,28 +1412,73 @@ def graphormer_base_architecture(args):
 
 # Step 2: Define a simple neural network
 class SimpleCNN(nn.Module):
-    def __init__(self, num_classes=4, augment=False):
+    # can also use for direct prediction
+    def __init__(self, num_classes=10): #, augment=False):
         super(SimpleCNN, self).__init__()
-        self.conv = nn.Sequential(
-            nn.Conv2d(1, 16, kernel_size=3, stride=1, padding=1),
+        self.conv_net = nn.Sequential(
+            nn.Conv2d(1, 32, kernel_size=3, padding=1),  # 28x28 → 28x28
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2, stride=2),
-            nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1),
+            nn.MaxPool2d(2),                             # 28x28 → 14x14
+
+            nn.Conv2d(32, 64, kernel_size=3, padding=1), # 14x14 → 14x14
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2, stride=2)
+            nn.MaxPool2d(2)                              # 14x14 → 7x7
         )
         self.fc = nn.Sequential(
-            nn.Linear(32 * 7 * 7, 128),
+            nn.Flatten(),
+            nn.Linear(64 * 7 * 7, 128),
             nn.ReLU(),
-            nn.Linear(128, num_classes)  # 4 output classes: 0, 90, 180, 270
+            nn.Linear(128, 10)
         )
-        self.augment = augment
-        self.rotations = [0, 90, 180, 270]
+        # self.augment = augment
+        # self.rotations = [0, 90, 180, 270]
 
-    def forward(self, x):
-        if self.augment:
-          x = transforms.functional.rotate(x, random.choice(self.rotations))
-        x = self.conv(x)
-        x = x.view(x.size(0), -1)
+    def forward(self, x, **kwargs):
+        # if self.augment:
+        #   x = transforms.functional.rotate(x, random.choice(self.rotations))
+        x = self.conv_net(x)
         x = self.fc(x)
         return x
+    
+def rotate_batch(x, k):
+    return torch.rot90(x, k=k, dims=[2, 3])
+
+class BaseCNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Sequential(
+            nn.Conv2d(1, 32, 3, padding=1), nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1))
+        )
+        self.fc = nn.Linear(64, 4)
+
+    def forward(self, x):
+        x = self.conv(x)
+        x = x.view(x.size(0), -1)
+        return self.fc(x)
+
+class RotationEquivariantClassifier(nn.Module):
+    def __init__(self, **kwargs):
+        super().__init__()
+        self.shared_cnn = BaseCNN()
+
+    def forward(self, x, **kwargs):
+        B = x.size(0)
+        rotated_inputs = torch.cat(
+            [rotate_batch(x, k) for k in range(4)],
+            dim=0
+        )  # shape: (4B, 1, 28, 28)
+        logits = self.shared_cnn(rotated_inputs)  # shape: (4B, 4)
+        logits = logits.view(4, B, 4).transpose(0, 1)  # shape: (B, 4, 4)
+
+        #return logits  # shape: (B, 4 rotations, 4 classes)
+        avg_logits = logits.mean(dim=1)
+        
+        return avg_logits
+
+        # not differentiable
+        #pred_classes = torch.argmax(logits.mean(dim=1), dim=-1)   # (B,) predicted class index
+
+        # return pred_classes
