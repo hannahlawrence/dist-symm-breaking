@@ -1,0 +1,26 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV
+
+name: "qm7" # or md17
+directory_name: "qm7"
+task: "regression" #"detect_transform" # 
+randomized_transform: True
+filter_mol: None
+detection_args:
+  transformed_class_balance: 0.5
+augment_args:
+  do_augment: False 
+  canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
+  canonicalize_method: 'closest'
+  transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  transform_first: False
+  train: False # was True
+  val: False # can modulate these...
+  test: False
+split_args:
+  split_type: "random" # or "anderson"
+num_classes: 3 #6 for tensor quantities, NOTE this needs to be changed for e3nn to be a vector
+num_inputs: 18 # may be used for the model 
+num_inputs_without_pos: 1 #11 # may be used for the model 
+max_nodes: 23
+target: "dipole"
