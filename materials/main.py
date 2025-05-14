@@ -217,8 +217,11 @@ def get_dataset(cfg, dataset_dir):
 
     if 'qm9' in dset_name: 
         if 'local' in dset_name:
+            print('dataset_dir', dataset_dir)
             base_dataset = EfficientLocalQM9(root=dataset_dir)
+            print('done. now about to get means')
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+            print('done')
         if 'atomic' in dset_name:
             p = Path(dataset_dir)
             dataset_dir = p.with_name(p.name + '_atomic')

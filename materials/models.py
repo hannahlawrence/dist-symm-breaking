@@ -1458,9 +1458,10 @@ class BaseCNN(nn.Module):
         return self.fc(x)
 
 class RotationEquivariantClassifier(nn.Module):
-    def __init__(self, **kwargs):
+    def __init__(self, softmax_temp=0.01):
         super().__init__()
         self.shared_cnn = BaseCNN()
+        self.softmax_temp = softmax_temp
 
     def forward(self, x, **kwargs):
         B = x.size(0)
@@ -1473,6 +1474,8 @@ class RotationEquivariantClassifier(nn.Module):
 
         #return logits  # shape: (B, 4 rotations, 4 classes)
         avg_logits = logits.mean(dim=1)
+
+        avg_logits = torch.softmax(avg_logits / self.softmax_temp, dim=-1)
         
         return avg_logits
 

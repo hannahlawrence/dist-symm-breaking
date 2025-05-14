@@ -74,7 +74,8 @@ class LocalQM9Dataset(QM9):
 class EfficientLocalQM9(torch_geometric.data.Dataset):
     def __init__(self, root, transform=None, pre_transform=None):
         super().__init__(root, transform, pre_transform)
-        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+        print('loading from small2_processed_qm9')
+        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'), weights_only=False)
 
     def len(self):
         return len(self.data_list)
