@@ -138,7 +138,7 @@ def get_label_operator(dataset_cfg, base_dataset):
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
     elif dset_name == 'modelnet':
-        label_operator = (lambda data, idx: utils.get_label_from_modelnet_element(data, idx))
+        label_operator = (lambda data: utils.get_label_from_modelnet_element(data))
     elif dset_name == 'oc20':
         ### TODO: fix this, implementation is currently hacky
         #means, stds = utils.get_oc20_means_stds(base_dataset)
@@ -294,7 +294,17 @@ def get_dataset(cfg, dataset_dir):
             print('stds', formatted_stds)
         elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'modelnet' in dset_name:
             criterion = nn.CrossEntropyLoss()
-            aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
+            # aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
+            # aux_criteria = {'accuracy': utils.classification_loss_per_class}
+            if dataset_cfg.task == 'classification':
+                criterion = nn.CrossEntropyLoss()
+                aux_criteria = {
+    'accuracy': (lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0)),
+    **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
+        100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
+        if (targets == label).sum().item() > 0 else 0.0)
+       for label in range(dataset_cfg.num_classes)}
+}
 
     return dataset, criterion, aux_criteria, absolute_inds, label_operator
 

@@ -93,6 +93,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 for ac_name, aux_criterion in aux_criteria.items(): # compute auxiliary metrics for this batch, add to running total
                     aux_loss_value = aux_criterion(outputs, expected)
                     running_aux_criteria[ac_name] += aux_loss_value
+                    # if aux_loss_value != 0:
+                    #     print('ac_name', ac_name, 'aux_loss_value', aux_loss_value)
 
         if train_viz_function is not None:
             train_viz_function(model=model, dataloader=dataloaders['train'], savename=os.path.join(last_two_levels(save_dir), f'train_viz_epoch_{epoch}.pdf'))
@@ -125,7 +127,10 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
         for ac_name, _ in aux_criteria.items():
             epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
+            # print('epoch_train_criteria', epoch_train_criteria)
             train_aux_criteria[ac_name].append(epoch_train_criteria)
+            # print('train_aux_criteria', train_aux_criteria)
+            # print("shape of train_aux_criteria", len(train_aux_criteria[ac_name]))
             val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
             test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
 
@@ -133,7 +138,6 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 wandb.log({"epoch": epoch, f"train_{ac_name}": epoch_train_criteria})
                 wandb.log({"epoch": epoch, f"val_{ac_name}": epoch_val_criteria[ac_name]})
                 wandb.log({"epoch": epoch, f"test_{ac_name}": epoch_test_criteria[ac_name]})
-        
 
         if verbose and epoch % print_every == 0:
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
