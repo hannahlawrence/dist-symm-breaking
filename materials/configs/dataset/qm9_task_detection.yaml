@@ -38,3 +38,5 @@ num_inputs: 14 # may be used for the model
 num_inputs_without_pos: 1 #11 # may be used for the model 
 max_nodes: 29
 target: "U0"
+split_args:
+  split_type: "random"
