@@ -323,8 +323,8 @@ class TransformerModel(nn.Module):
         x: [batch_size, max_nodes, num_node_features]
         mask: [batch_size, max_nodes], binary mask for padding
         """
-
-        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
+        ### TODO: need to change this not to be hardcoded!!!
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=self.max_nodes, filter_mol=kwargs['filter_mol'])
 
         # Embed nodes
         # Note this currently assumes only atom types are passed in
