@@ -129,7 +129,7 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
         return self.data_list[idx]
 
 class ModelNetDataset(Dataset):
-    def __init__(self, root, name='40', transform=None, classes=None):
+    def __init__(self, root, name='10', transform=None, classes=None):
         self.root = root
         self.name = name
         self.transform = transform
@@ -137,7 +137,7 @@ class ModelNetDataset(Dataset):
         
         self.base_dataset = ModelNet(root=root, name=name, transform=transform)
         
-        if classes is not None:
+        if classes != -1:
             if isinstance(classes, (int, np.integer)):
                 classes = [classes]
             indices = torch.where(torch.tensor([label in classes for label in self.base_dataset.data.y]))[0]
@@ -150,6 +150,7 @@ class ModelNetDataset(Dataset):
         
     def __getitem__(self, idx):
         data = self.data[idx]
+
         return data
 
 
@@ -613,9 +614,6 @@ class AugmentedModelNetDataset(ModelNet):
             data = rotate_molecule(data, rot_to_apply)
         label = data.y
         return data, label
-
-
-
 
 
 class DetectRotatedMD17Dataset(MD17):
