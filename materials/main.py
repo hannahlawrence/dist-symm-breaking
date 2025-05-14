@@ -39,6 +39,8 @@ from datetime import datetime
 import pandas as pd
 from ctypes import cdll
 from argparse import Namespace
+import torchvision
+from torchvision import transforms
 
 def set_seed(seed=42):
     # PyTorch
@@ -105,6 +107,8 @@ def get_transform_operator(dataset_cfg):
     elif 'swissroll' in dset_name:
         # data is batch x 3
         transform_operator = (lambda data, idx: utils.transform_swiss_roll(data, idx))
+    elif 'MNIST' in dset_name:
+        transform_operator = (lambda data, idx: (transforms.functional.rotate(data[0], random.choice([0, 90, 180, 270])), data[1]))
     return transform_operator
 
 def get_label_operator(dataset_cfg, base_dataset):
@@ -149,6 +153,8 @@ def get_label_operator(dataset_cfg, base_dataset):
         label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # TODO: fix this to be consistent, include idx
     elif 'swissroll' in dset_name:
         label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
+    elif 'MNIST' in dset_name:
+        label_operator = (lambda data: (data[0], data[1]))
 
     return label_operator
 
@@ -196,6 +202,8 @@ def get_canonicalize_operator(dataset_cfg):
         if 'canonicalize_method' in dataset_cfg.augment_args:
             method = dataset_cfg.augment_args.canonicalize_method
         canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
+    else:
+        canonicalize_operator = None # not implemented for MNIST
     return canonicalize_operator
 
 def get_dataset(cfg, dataset_dir):
@@ -229,6 +237,12 @@ def get_dataset(cfg, dataset_dir):
         base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
     elif dset_name == 'swissroll':
         base_dataset = SwissRollDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, prob=cfg.dataset.prob, z_relate_to_xy=cfg.dataset.z_relate_to_xy, max_r=cfg.dataset.max_r, regen=cfg.dataset.regen)
+    elif dset_name == 'MNIST':
+        mnist_transform = transforms.Compose([
+            transforms.ToTensor(),
+            transforms.Normalize((0.1307,), (0.3081,))  # mean and std for MNIST
+        ])
+        base_dataset = torchvision.datasets.MNIST(root=dataset_dir, train=True, download=True, transform=mnist_transform) # split up the training set, it is fine for a simple example
 
     label_operator = get_label_operator(dataset_cfg, base_dataset)
     canonicalize_operator = get_canonicalize_operator(dataset_cfg)
@@ -296,7 +310,7 @@ def get_dataset(cfg, dataset_dir):
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
-        elif 'toycircle' in dset_name or 'swissroll' in dset_name:
+        elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'MNIST' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
 
