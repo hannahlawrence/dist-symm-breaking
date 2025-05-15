@@ -83,6 +83,20 @@ Note that the model can be changed, as shown below. Using the qm9_atomic dataset
 
 ```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
 
+## QM7b response properties
+
+Data is based on the QM7b dataset, taken from this paper that calculated response properties at varying levels of DFT accuracy (https://www.nature.com/articles/s41597-019-0157-8). Data can be downloaded from https://archive.materialscloud.org/record/2019.0002/v3 CCSD_daDZ.tar.gz. Untar the resulting .xyz files into a directory in $DATADIR. The configs assume that this is labeled qm7.
+
+### Regression 
+```python main.py --config-name=qm7_regression ++training.use_wandb=True model=graphormer ++training.epochs=500 +save_dir=‘dipole_qm7_graphormer_noaug’ ```
+Note for e3convnet, there is a separate config in the model folder you must use titled e3convnet_qm7
+
+### Task-Independent Detection Metric
+```python main.py --config-name=qm7_detection```
+
+### Task-Dependent Detection Metric
+```python main.py --config-name=qm7_task_detection```
+
 ## Local QM9 - to do
 
 ## MD17 - to do
