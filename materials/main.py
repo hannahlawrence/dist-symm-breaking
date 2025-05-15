@@ -204,7 +204,11 @@ def get_canonicalize_operator(dataset_cfg):
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
     elif 'qm7' in dset_name:
         #TODO implement multiple equivariant options for this/align with the dipole moment?
-        canonicalize_operator = None
+        if 'canonicalize_method' in dataset_cfg.augment_args:
+            method = dataset_cfg.augment_args.canonicalize_method
+        else:
+            method = 'closest'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_qm7(data, method=method))
     elif dset_name == 'md17':
         canonicalize_operator = None    
     elif dset_name == 'oc20':

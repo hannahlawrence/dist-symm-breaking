@@ -149,6 +149,161 @@ def canonicalize_points(points, method='closest'):
 
     return canonicalized_points
 
+def get_canonical_rotation_matrix_qm7(data, method='closest'):
+    """
+    Get the rotation matrix to canonicalize points.
+
+    Args:
+        data (torch_geometric.data.Data): Contains pos, z, and optionally dipole.
+        method (str): 'closest', 'dipole', 'inertia', or 'dipole_inertia'.
+
+    Returns:
+        torch.Tensor: A 3x3 rotation matrix.
+    """
+    points = data.pos
+    if points.size(1) != 3:
+        raise ValueError("Input tensor must have dimensions N x 3.")
+    
+    from ase.data import atomic_masses
+    z = data.z.cpu().numpy()
+    masses = torch.tensor([atomic_masses[int(i)] for i in z], dtype=torch.float32, device=points.device)
+
+    # Center points for inertia/dipole methods
+    if method in ['inertia', 'dipole_inertia']:
+        ### currently not actually applying this to points, is this correct?  
+        center_of_mass = (points.T @ masses) / masses.sum()
+        points = points - center_of_mass
+
+    if method == 'closest':
+        norms = torch.norm(points, dim=1)
+        top_indices = torch.topk(norms, 2).indices
+        v1, v2 = points[top_indices[0]], points[top_indices[1]]
+
+        u1 = v1 / torch.norm(v1)
+        proj_v2_u1 = torch.dot(v2, u1) * u1
+        u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)
+        u3 = torch.cross(u1, u2)
+
+        R = torch.stack([u1, u2, u3], dim=1)
+        if torch.det(R) < 0:
+            R[:, 2] *= -1
+
+    elif method == 'dipole':
+        dipole_vector = data.dipole.mean(dim=0)
+        dipole_norm = torch.norm(dipole_vector)
+        if dipole_norm < 1e-6:
+            print("Dipole moment is zero — falling back to 'inertia' alignment.")
+            return get_canonical_rotation_matrix_qm7(data, method='inertia')
+        
+        dipole_vector = dipole_vector / dipole_norm
+        z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+
+        if torch.allclose(dipole_vector, z_axis, atol=1e-5):
+            R = torch.eye(3, device=points.device, dtype=points.dtype)
+        else:
+            v = torch.cross(dipole_vector, z_axis)
+            s = torch.norm(v)
+            c = torch.dot(dipole_vector, z_axis)
+            vx = torch.tensor([
+                [0, -v[2], v[1]],
+                [v[2], 0, -v[0]],
+                [-v[1], v[0], 0]
+            ], dtype=points.dtype, device=points.device)
+            R = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s**2 + 1e-8))
+            if torch.det(R) < 0:
+                R[:, 2] *= -1
+
+    elif method == 'inertia':
+        I = torch.zeros(3, 3, device=points.device)
+        for i in range(points.shape[0]):
+            r = points[i]
+            m = masses[i]
+            I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
+        
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        idx = torch.argsort(eigvals)
+        R = eigvecs[:, idx]
+        if torch.det(R) < 0:
+            R[:, 2] *= -1
+
+    elif method == 'dipole_inertia':
+        dipole_vector = data.dipole.mean(dim=0)
+        dipole_norm = torch.norm(dipole_vector)
+        if dipole_norm < 1e-6:
+            print("Dipole moment is zero — falling back to 'inertia' alignment.")
+            return get_canonical_rotation_matrix_qm7(data, method='inertia')
+        
+        # Align dipole to z-axis
+        dipole_vector = dipole_vector / dipole_norm
+        z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+
+        v = torch.cross(dipole_vector, z_axis)
+        s = torch.norm(v)
+        c = torch.dot(dipole_vector, z_axis)
+        vx = torch.tensor([
+            [0, -v[2], v[1]],
+            [v[2], 0, -v[0]],
+            [-v[1], v[0], 0]
+        ], dtype=points.dtype, device=points.device)
+        Rz = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s ** 2 + 1e-8))
+        if torch.det(Rz) < 0:
+            Rz[:, 2] *= -1
+
+        # Rotate points to bring dipole to z-axis
+        aligned = points @ Rz
+
+        # Now apply inertia alignment in the xy-plane
+        I = torch.zeros(3, 3, device=points.device)
+        for i in range(aligned.shape[0]):
+            r = aligned[i]
+            m = masses[i]
+            I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
+
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        idx = torch.argsort(eigvals)
+        eigvecs = eigvecs[:, idx]
+        if torch.det(eigvecs) < 0:
+            eigvecs[:, 2] *= -1
+
+        # We fix the z-axis (dipole), so only adjust x-y
+        # Make sure eigvecs[:, 2] is aligned with z-axis
+        z_index = torch.argmax(torch.abs(eigvecs.T @ torch.tensor([0., 0., 1.], device=points.device)))
+        if z_index != 2:
+            # Permute columns to move z-axis to last
+            order = [i for i in range(3) if i != z_index] + [z_index]
+            eigvecs = eigvecs[:, order]
+
+        # Compose the two rotations
+        R = Rz @ eigvecs
+
+    else:
+        raise ValueError(f"Unknown method: {method}")
+
+    return R
+
+def canonicalize_qm7(data,method="closest"):
+    """
+    Canonicalizes the molecule in the QM7 dataset by applying a rotation matrix.
+    """
+    dev = data.pos.device
+    # Step 1: Get the rotation matrix
+    R = get_canonical_rotation_matrix_qm7(data, method=method)
+    R = torch.tensor(R, dtype=torch.float32, device=dev)
+
+    # Step 2: Apply the rotation matrix to the positions
+    rotated_positions = torch.einsum('ij,nj->ni', R, data.pos) #torch.matmul(points, R.T)
+    # Step 3: Apply the rotation matrix to the dipole moment
+    rotated_dipole = torch.einsum('ij,nj->ni', R, data.dipole) #torch.matmul(points, R.T)
+    rotated_alpha = rotate_symmetric_tensor(data.alpha_tensor,R,dev)
+    # rotated quadrupole
+    rotated_quadrupole = rotate_symmetric_tensor(data.quadrupole,R,dev)
+
+    data.pos = rotated_positions.clone().detach()
+    data.dipole = rotated_dipole.clone().detach()
+    data.alpha_tensor = rotated_alpha.clone().detach()
+    data.quadrupole = rotated_quadrupole.clone().detach()
+    return data
+
 # Apply rotation to a molecule
 def rotate_molecule(data, quaternion, mode='quaternion'):
     if mode == 'quaternion':
