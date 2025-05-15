@@ -490,12 +490,15 @@ def unnormalize_outputs(arr, means, stds):
     # means is 1 x d, stds is 1 x d
     return (arr * stds) + means
 
-def qm9_regression_mae(outputs, targets, means, stds):
-    means = means.to(outputs.device)
-    stds = stds.to(outputs.device)
-    unnorm_outputs = unnormalize_outputs(outputs, means, stds)
-    unnorm_targets = unnormalize_outputs(targets, means, stds)
-    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
+def qm9_regression_mae(outputs, targets, means, stds,unnorm=True):
+    if unnorm == True:
+        means = means.to(outputs.device)
+        stds = stds.to(outputs.device)
+        unnorm_outputs = unnormalize_outputs(outputs, means, stds)
+        unnorm_targets = unnormalize_outputs(targets, means, stds)
+        mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
+    else:
+        mae_per_batch = torch.abs(outputs - targets)
     return torch.mean(mae_per_batch, 0)
 
 def check_equivariance(train_loader, model):
@@ -587,7 +590,7 @@ def preprocess(data, dataset_type="qm9", max_nodes=29, filter_mol='None', needs_
         return node_features, mask
     
     elif dataset_type == "qm7":
-        node_feats = torch.cat((data.z, data.pos), dim=1)
+        node_feats = torch.cat((data.z[:,None], data.pos), dim=1)
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
 
@@ -818,7 +821,7 @@ def get_label_from_qm7_element(data, means, stds, target="dipole"):
     if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
         raise ValueError(f"Unsupported target: {target}")
     val = getattr(data,target)
-    label = (val[0,:]-means[0,:])/stds[0,:]
+    label = val[0,:]#= (val[0,:]-means[0,:])/stds[0,:]
     return data, label
 
 def get_label_from_md17_element(data, means, stds):
@@ -1105,7 +1108,7 @@ def parse_qm7_xyz_to_data(filepath):
         positions.append(coords)
 
     pos = torch.tensor(positions, dtype=torch.float32)
-    z = torch.tensor(atomic_nums, dtype=torch.long).unsqueeze(1)
+    z = torch.tensor(atomic_nums, dtype=torch.long)#.unsqueeze(1)
     name = os.path.splitext(os.path.basename(filepath))[0]
 
     data = torch_geometric.data.Data(

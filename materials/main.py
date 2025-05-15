@@ -152,6 +152,7 @@ def get_label_operator(dataset_cfg, base_dataset):
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
     elif 'qm7' in dset_name:
+        # the means and stds are not used for QM7, but we need to pass them in for consistency
         means, stds = utils.get_qm7_means_stds(base_dataset,dataset_cfg.target)
         label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target))
         # label operator
@@ -333,10 +334,10 @@ def get_dataset(cfg, dataset_dir):
         elif 'qm7' in dset_name:
             # per component logging for dipole (would need to change for other tensors)
             aux_criteria = {
-                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[0].item()),
-                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[1].item()),
-                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])[2].item()),
-                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])).item())
+                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[0].item()),
+                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[1].item()),
+                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[2].item()),
+                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)).item())
             }
             val = means[0]
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
