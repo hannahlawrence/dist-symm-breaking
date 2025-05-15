@@ -4,7 +4,7 @@ model_args:
   irreps_hidden: 64x0e + 16x1o
   irreps_sh: 1x0e + 1x1o
   num_layers: 3
-  edge_attr_dim: 64
-  atom_type_embedding_dim: 64
+  edge_attr_dim: 32
+  atom_type_embedding_dim: 32
   num_atom_types: 10
   max_radius: 5.0
