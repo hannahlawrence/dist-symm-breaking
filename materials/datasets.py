@@ -100,6 +100,11 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
     def __len__(self):
         return len(self.data_list)
     
+    ### add edge index here 
+    def add_edge_index(self, data):
+        import e3tools
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+    
     def __getitem__(self, idx):
         """
         Args:
@@ -109,6 +114,8 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
             sample (Data): The data sample at the given index.
         """
         sample = self.data_list[idx]
+
+        self.add_edge_index(sample)
         
         if self.transform:
             sample = self.transform(sample)

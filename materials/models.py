@@ -726,7 +726,6 @@ class E3ConvNet(nn.Module):
 
         # print('global_attr', global_attr.shape)
         # print('global_attr first few', global_attr[0:3])
-
         if self.for_canon:
             gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
             # reshape?
