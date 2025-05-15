@@ -1,0 +1,10 @@
+name: "E3ConvNet"
+model_args:
+  irreps_out: 1x1o
+  irreps_hidden: 64x0e + 16x1o + 8x2e
+  irreps_sh: 1x0e + 1x1o + 1x2e
+  num_layers: 3
+  edge_attr_dim: 16
+  atom_type_embedding_dim: 16
+  num_atom_types: 18
+  max_radius: 5.0
