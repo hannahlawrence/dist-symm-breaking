@@ -66,12 +66,12 @@ class FlipProj:
 class Params:
 
     def __init__(self, Proj, n, d, d_0, covar, sigma, lamb):
-        self.Proj = Proj(d, d_0)     # invariance/equivariance projector
-        self.n = n              # number of samples
-        self.d = d              # dimension
-        self.Sigma = None       # covariance
-        self.sigma = sigma      # noise variance
-        self.lamb = lamb        # ridge parameter
+        self.Proj = Proj(d, d_0)    # invariance/equivariance projector
+        self.n = n                  # number of samples
+        self.d = d                  # dimension
+        self.Sigma = None           # covariance
+        self.sigma = sigma          # noise variance
+        self.lamb = lamb            # ridge parameter
 
         V_inv, V_non = self.Proj.inv_non_inv_bases() 
         V = np.hstack((V_inv, V_non))
@@ -93,19 +93,14 @@ class Params:
                          covar['s_white'] * U_white @ U_white.T
         elif covar['type'] == "coupling":
             d_c = covar['d_c']
+            assert(d_c <= min(d_inv, d_non))
             s_inv, s_non, s_c = covar['s_inv'], covar['s_non'], covar['s_c']
             self.Sigma = s_inv * V_inv @ V_inv.T + s_non * V_non @ V_non.T + \
                     s_c * (V_inv[:,:d_c] @ V_non[:,:d_c].T + V_non[:,:d_c] @ V_inv[:,:d_c].T)
-        elif covar['type'] == "weak_invar":
-            self.Sigma = covar['s_invar'] * np.outer(np.ones(d),np.ones(d))
-            for i in range(d-1):
-                e_i = np.zeros(d); e_i[i] = 1
-                self.Sigma += covar['s_other'] * np.outer(e_i, e_i)
 
 def plot_vector(v, label, color):
     scale=1
     plt.quiver(*np.zeros(2), *v, angles='xy', scale_units='xy', scale=1/scale, width=0.005, headwidth=3, headlength=3, headaxislength=3, color=color)
-    #plt.text(*(1.01*scale*v), label, fontsize=14, color=color)
     plt.plot([], [], color=color, label=label)
 
 # Return the X-conditional bias and variance terms in the decomposition of
@@ -202,24 +197,6 @@ def experiment(num_trials, params, project=False, augment=False, verbose=False):
         print(f"var = {np.mean(variances)}\t± {np.std(variances)}")
     return np.mean(risks), np.std(risks), np.mean(biases), np.std(biases), np.mean(variances), np.std(variances)
 
-def theoretical_bias_var(params, augment=False):
-    n = params.n
-    d = params.d
-    theta = params.theta
-    Sigma = params.Sigma
-    sigma = params.sigma
-    lamb = params.lamb
-    P = params.Proj
-
-    if lamb == 0:
-        if n > d + 1:
-            if not augment:
-                return 0, sigma**2 * d / (n - d - 1)
-            if augment:
-                d_inv = P.inv_non_inv_bases()[0].shape[1]
-                return 0, sigma**2 * d_inv / (n - d_inv - 1)
-
-
 # Perform experiments (see above) for each value of n from n_min to n_max,
 # and plot the results in 3 subplots (in the first axis of pyplot's subplots).
 # The dimension of the inputs/covariates is set as a function (d_func) of n.
@@ -288,15 +265,8 @@ def main():
             's_white': (t+1)/100
         }
     )
-
-    #covar = {
-    #    'type': 'weak_invar',
-    #    's_invar': 0.0001,
-    #    's_other': 10
-    #}
-    sigma = 0.5           # noise scale
-    lamb = 0.00000001          # ridge/regularization parameter
-
+    sigma = 0.5         # noise scale
+    lamb = 0.00000001   # ridge/regularization parameter
     # variable on the x axis NOTE: make sure you check this is what you want to plot
     axis_func = lambda t: (t+1)/100
     axis_label = "$\sigma_w$"
@@ -315,9 +285,11 @@ def main():
     print("Vanilla")
     vanilla_results, axis_values = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
             covar_func, sigma, lamb, augment=False)
+
     #print("Projected")
     #proj_results, _ = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
     #        covar_func, sigma, lamb, project=True, augment=False)
+
     print("Augmented")
     aug_results, _ = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
             covar_func, sigma, lamb, augment=True)
