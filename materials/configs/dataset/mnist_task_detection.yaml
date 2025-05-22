@@ -16,6 +16,7 @@ task_dependent_args:
     name: "RotationEquivariantClassifier"
     model_args: 
       ignore: None
+      softmax_temp: 0.001
 
 augment_args:
   do_augment: False
