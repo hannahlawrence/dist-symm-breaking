@@ -921,6 +921,46 @@ def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
     
     return mol
 
+def qm9_species_to_atomic_numbers(z):
+    qm9_atomic_numbers = np.array([1, 6, 7, 8, 9])
+    return qm9_atomic_numbers[z]
+
+def visualize_qm9_atomic_data(data, savename=None):
+    from openbabel import pybel
+    # Prepare the XYZ string exactly as before
+    # note the QM9 atomic dataset has species instead of the raw atomic numbers
+    atom_numbers = qm9_species_to_atomic_numbers(data.z)
+    xyz_lines = [f"{len(data.z)}\n\n"]
+    for z_val, coord in zip(atom_numbers, data.pos):
+        sym = Chem.GetPeriodicTable().GetElementSymbol(int(z_val))
+        xyz_lines.append(f"{sym} {coord[0]:.4f} {coord[1]:.4f} {coord[2]:.4f}\n")
+    xyz_str = "".join(xyz_lines)
+
+    # Read molecule from XYZ string directly with pybel.readstring()
+    mol_ob = pybel.readstring("xyz", xyz_str)
+
+    # Convert to MOL format string
+    mol_block_str = mol_ob.write("mol")
+
+    # Load into RDKit from MOL block string
+    mol = Chem.MolFromMolBlock(mol_block_str, removeHs=False)
+
+    #print(f"# atoms: {mol.GetNumAtoms()}, # bonds: {mol.GetNumBonds()}")
+
+    # Visualize with py3Dmol
+    view = py3Dmol.view(
+        data=Chem.MolToMolBlock(mol),  # Convert the RDKit molecule for py3Dmol
+        style={"stick": {}, "sphere": {"scale": 0.3}}
+    )
+    view.zoomTo()
+    if savename is not None:
+        view.show()
+        with open(savename, 'wb') as f:
+            f.write(view.png().decode('base64'))
+        
+    else:
+        view.show()
+
 def visualize_qm9_data(data, savename=None):
     mol = to_rdkit_molecule(data)
     view = py3Dmol.view(
