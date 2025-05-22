@@ -62,7 +62,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         running_loss = 0.0
         running_aux_criteria = new_empty_dict(aux_criteria, value=0) 
         model.train()
-        for batch in dataloaders['train']:
+
+        for ind, batch in enumerate(dataloaders['train']):
             data, expected = batch
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
             optimizer.zero_grad()
@@ -73,6 +74,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 if dataset_cfg.task_dependent_args.binary_detection:
                     cx, y = apply_canon_to_pair(canon_model, data)
                     #print('average norm of cx per batch', torch.linalg.norm(cx) / cx.shape[0])
+                    # if ind == 0:
+                    #     breakpoint()
                     data = smush_for_MLP([cx, y])
                 else:
                     # apply canon just to x
@@ -158,6 +161,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
                 val = train_aux_criteria[ac_name][-1]
+                print('val', type(val))
                 if type(val) == float:
                     print(f" Train {ac_name}: {val:.2f}", end="")
                 else:

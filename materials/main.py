@@ -78,11 +78,11 @@ def get_fixed_quaternions():
             pickle.dump(fixed_quaternions, f)   
     return fixed_quaternions
 
-def get_transform_operator(dataset_cfg):
+def get_transform_operator(dataset_cfg, return_g=False):
     """
     Returns a transformation operator function based on the dataset configuration.
 
-    The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`. We do not assume that the label is given to the transform operator!
+    The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`. We do not assume that the label is explicitly given to the transform operator! It takes precisely whatever the base_dataset gives it (which may or may not include the label already)
 
     Parameters:
         dataset_cfg (Namespace or dict-like): Configuration object containing at least the attribute `name` to identify the dataset. May also include the attribute `randomized_transform` (bool) to control stochastic transformations.
@@ -99,10 +99,10 @@ def get_transform_operator(dataset_cfg):
     dset_name = dataset_cfg.name 
     if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
-            transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
+            transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions, return_g=return_g))
         else:
-            transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
-    elif 'toycircle' in dset_name:
+            transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions, return_g=return_g))
+    elif 'toycircle' in dset_name: # return_g unimplemented for the rest of the datasets, so far
         transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1])) #, data[1]))
     elif 'swissroll' in dset_name:
         # data is batch x 3
@@ -111,17 +111,18 @@ def get_transform_operator(dataset_cfg):
         transform_operator = (lambda data, idx: (transforms.functional.rotate(data[0], random.choice([0, 90, 180, 270])), data[1]))
     return transform_operator
 
-def get_label_operator(dataset_cfg, base_dataset):
+def get_label_operator(dataset_cfg, base_dataset, transform_operator=None):
     """
     Returns a labeling operator function based on the dataset configuration and base dataset.
 
-    The returned operator standardizes access to labels for various datasets. It accepts a dataset element—which may be a data object or a (data, label) pair, depending on the dataset—and returns a tuple (data, label), where `label` is extracted or computed according to the dataset-specific logic.
+    The returned operator standardizes access to labels for various datasets. It accepts exactly a dataset element—which may be a data object or a (data, label) pair, depending on the dataset—and returns a tuple (data, label), where `label` is extracted or computed according to the dataset-specific logic.
 
     Parameters:
         dataset_cfg (Namespace or dict-like): Configuration object containing at least
             the attribute `name` to identify the dataset.
         base_dataset (Dataset-like): The dataset instance used to compute dataset-specific
             statistics (e.g., mean and standard deviation for normalization), if needed.
+        transform_operator (operator): only used for the predict_g task
 
     Returns:
         Callable: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label). If detectiont ask, label_operator is None!
@@ -135,10 +136,15 @@ def get_label_operator(dataset_cfg, base_dataset):
     if dataset_cfg.task == 'detect_transform':
         return None
     
+    if dataset_cfg.task == 'predict_g':
+        transform_return_g_operator = get_transform_operator(dataset_cfg, return_g=True)
+        label_operator = (lambda data: utils.get_label_g_from_gx(data, transform_return_g_operator))
+        return label_operator 
+    
     if 'qm9' in dset_name:
         if 'atomic' in dset_name:
             means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
-            label_operator = (lambda data: utils.get_label_from_qm9_element_atomic(data, means, stds,target = dataset_cfg.target))
+            label_operator = (lambda data: utils.get_label_from_qm9_element_atomic(data, means, stds, target = dataset_cfg.target))
         else:
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
@@ -218,11 +224,11 @@ def get_dataset(cfg, dataset_dir):
     if 'qm9' in dset_name: 
         if 'local' in dset_name:
             print('dataset_dir', dataset_dir)
-            base_dataset = EfficientLocalQM9(root=dataset_dir)
+            base_dataset = EfficientLocalQM9(root=dataset_dir, specific_file=dataset_cfg.specific_file)
             print('done. now about to get means')
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             print('done')
-        if 'atomic' in dset_name:
+        elif 'atomic' in dset_name:
             p = Path(dataset_dir)
             dataset_dir = p.with_name(p.name + '_atomic')
             os.makedirs(dataset_dir, exist_ok=True)
@@ -247,14 +253,17 @@ def get_dataset(cfg, dataset_dir):
         ])
         base_dataset = torchvision.datasets.MNIST(root=dataset_dir, train=True, download=True, transform=mnist_transform) # split up the training set, it is fine for a simple example
 
-    label_operator = get_label_operator(dataset_cfg, base_dataset)
+    print('length of base dataset: ', len(base_dataset))
+
+    label_operator = get_label_operator(dataset_cfg, base_dataset, transform_operator=transform_operator)
     canonicalize_operator = get_canonicalize_operator(dataset_cfg)
         
     # if dataset_cfg.task == 'detect_transform': # not sure if this is needed? try commenting out
     #     label_operator = None
 
     # get train/test indices
-    if 'qm9' in dset_name and 'anderson' in dataset_cfg.split_args.split_type:
+    # is this the difference?? 
+    if 'qm9' in dset_name and 'local' not in dset_name and 'anderson' in dataset_cfg.split_args.split_type:
         absolute_train_indices, absolute_val_indices, absolute_test_indices = get_train_test_val_qm9_anderson_splits(dataset_dir, len(base_dataset), random_state=cfg.training.split_seed)
     else:
         full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
@@ -302,11 +311,18 @@ def get_dataset(cfg, dataset_dir):
 
     if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and dataset_cfg.task_dependent_args.binary_detection):
         criterion = nn.CrossEntropyLoss()
-        aux_criteria = {'accuracy': utils.classification_loss}
+        aux_criteria = {'accuracy': utilsx.classification_loss}
     else:
-        criterion = nn.MSELoss()
-        if 'qm9' in dset_name:
-            aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
+        criterion = nn.MSELoss() # could make this smarter for group elements in the future
+        if 'qm9' in dset_name: 
+            # for predict_g task, still ok to track entrywise error via MAE! 
+            if dset_task == 'predict_g':
+                angle_loss = (lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=False))
+                if 'angle_loss' in dataset_cfg and dataset_cfg.angle_loss:
+                    criterion = angle_loss
+                aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means=None, stds=None, normalize=False)), 'rot_angle': (lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=True))}
+            else:
+                aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
             val = means[0]
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
             val = stds[0]
@@ -322,7 +338,7 @@ def get_dataset(cfg, dataset_dir):
     **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
         100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
         if (targets == label).sum().item() > 0 else 0.0)
-       for label in range(dataset_cfg.num_classes)}
+       for label in range(dataset_cfg.num_classes)}}
 
     return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
