@@ -123,6 +123,10 @@ Note for e3convnet, there is a separate config in the model folder you must use 
 
 ```python main.py --config-name=local_qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
-## MD17 - to do
+## MD17
+At the moment, we have only implemented the task-independent metric for this dataset. The script is for a given molecule specified with dataset.mol_name.
+```python main.py --config-name=md17_detection```
 
-## OC20 - to do
+## OC20
+At the moment, we have only implemented the task-independent metric for this dataset. The catalyst or adsorbate can be filtered with dataset.filter_mol.
+```python main.py --config-name=oc20_detection```
