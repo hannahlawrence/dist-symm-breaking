@@ -64,24 +64,29 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         running_aux_criteria = new_empty_dict(aux_criteria, value=0) 
 
         model.train()
-        for batch in dataloaders['train']:
+
+        for ind, batch in enumerate(dataloaders['train']):
             data, expected = batch
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
             optimizer.zero_grad()
-
 
             if dataset_cfg.task == "task_dependent": # then canon_model should not be None
                 # actually this behavior should vary depending on if it's the direct prediction setting or not??
                 # check whether MetaPairAugmentedDataset comes up
                 if dataset_cfg.task_dependent_args.binary_detection:
                     cx, y = apply_canon_to_pair(canon_model, data)
+<<<<<<< HEAD
 
        
+=======
+                    #print('average norm of cx per batch', torch.linalg.norm(cx) / cx.shape[0])
+                    # if ind == 0:
+                    #     breakpoint()
+>>>>>>> origin/main
                     data = smush_for_MLP([cx, y])
                 else:
                     # apply canon just to x
                     data = apply_canon_just_to_data(canon_model, data)
-
             outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
 
             loss = criterion(outputs, expected) 
@@ -89,6 +94,11 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
             loss.backward()
             optimizer.step()
+<<<<<<< HEAD
+=======
+            
+            #print([torch.norm(p).data for p in list(canon_model.parameters())])
+>>>>>>> origin/main
 
             running_loss += loss.item()
             with torch.no_grad():
@@ -106,6 +116,19 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             val_losses.append(epoch_val_loss)
 
+            # checkpoint for best val loss so far in case training doesn't finish
+            if save_dir is not None and (epoch == 0 or epoch_val_loss < min(val_losses[:-1])):
+                best_checkpoint_path = os.path.join(save_dir, 'model.pt')
+                torch.save({
+                    'epoch': epoch,
+                    'model_state_dict': copy.deepcopy(model.state_dict()),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'results': {
+                        'epoch_val_loss': epoch_val_loss,
+                        'epoch': epoch
+                    }
+                }, best_checkpoint_path)
+
             if train_viz_function is not None:
                 train_viz_function(model=model, dataloader=dataloaders['val'], savename=os.path.join(last_two_levels(save_dir), f'val_viz_epoch_{epoch}.pdf'))
         else:
@@ -119,15 +142,13 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             
 
         # Convert to epoch-level metrics
-        epoch_train_loss = running_loss / num_train_batch
+        #epoch_train_loss = running_loss / num_train_batch
+        # report on eval set
+        epoch_train_loss, epoch_train_criteria = evaluate_model(model=model, val_loader=dataloaders['train'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
         train_losses.append(epoch_train_loss)
-    
-        if use_wandb:
-            wandb.log({"epoch": epoch, "train_loss": epoch_train_loss})
-            wandb.log({"epoch": epoch, "val_loss": epoch_val_loss})
-            wandb.log({"epoch": epoch, "test_loss": epoch_test_loss})
 
         for ac_name, _ in aux_criteria.items():
+<<<<<<< HEAD
             epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
             # print('epoch_train_criteria', epoch_train_criteria)
             train_aux_criteria[ac_name].append(epoch_train_criteria)
@@ -140,11 +161,34 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 wandb.log({"epoch": epoch, f"train_{ac_name}": epoch_train_criteria})
                 wandb.log({"epoch": epoch, f"val_{ac_name}": epoch_val_criteria[ac_name]})
                 wandb.log({"epoch": epoch, f"test_{ac_name}": epoch_test_criteria[ac_name]})
+=======
+            #epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
+            train_aux_criteria[ac_name].append(epoch_train_criteria[ac_name])
+            val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
+            test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
+        
+        if use_wandb:
+            log_dict = {
+                "epoch": epoch,
+                "train_loss": epoch_train_loss,
+                "val_loss": epoch_val_loss,
+                "test_loss": epoch_test_loss,
+            }
+
+            for ac_name, _ in aux_criteria.items():
+                log_dict[f"train_{ac_name}"] = train_aux_criteria[ac_name][-1]
+                log_dict[f"val_{ac_name}"] = val_aux_criteria[ac_name][-1]
+                log_dict[f"test_{ac_name}"] = test_aux_criteria[ac_name][-1]
+
+            wandb.log(log_dict)
+        
+>>>>>>> origin/main
 
         if verbose and epoch % print_every == 0:
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
                 val = train_aux_criteria[ac_name][-1]
+                print('val', type(val))
                 if type(val) == float:
                     print(f" Train {ac_name}: {val:.2f}", end="")
                 else:
@@ -243,6 +287,5 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
 
         for ac_name, _ in aux_criteria.items():
             epoch_val_criteria[ac_name] /= num_val_batch
-
         return epoch_val_loss, epoch_val_criteria
         

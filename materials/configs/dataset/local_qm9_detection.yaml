@@ -1,8 +1,9 @@
 defaults:
-  - split_args: full_ds_20_20_80_no_CV
+  - split_args: full_ds_20_20_80_no_CV #subset_1000 #
 
 name: "local_qm9" # or md17
 directory_name: "qm9_local"
+specific_file: "all_qm9_3_neighborhoods_per_mol.pt" #"atomic_datasets_all_qm9_3_neighborhoods_per_mol.pt" #
 task: "detect_transform" # "regression"
 randomized_transform: False
 filter_mol: None
@@ -19,3 +20,6 @@ num_classes: 2 #12 2 # used for the model; changes depending on task!
 num_inputs: 14 # may be used for the model 
 num_inputs_without_pos: 11 # may be used for the model 
 max_nodes: 29
+target: 'U0'
+split_args:
+  split_type: None

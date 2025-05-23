@@ -20,6 +20,7 @@ from datetime import datetime
 import copy
 import random
 import math
+import os
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -148,11 +149,223 @@ def canonicalize_points(points, method='closest'):
 
     return canonicalized_points
 
+def get_fixed_random_rotation_matrix(data):
+    """
+    Generate a deterministic pseudo-random 3x3 rotation matrix based on a hash of the input data.
+    
+    Args:
+        data (torch_geometric.data.Data): Contains at least 'pos' (N x 3) and 'z' (N, atomic numbers).
+    
+    Returns:
+        torch.Tensor: 3x3 rotation matrix (orthonormal, det=+1)
+    """
+    import hashlib
+    # Extract data as numpy arrays for hashing
+    pos_np = data.pos.cpu().numpy()
+    z_np = data.z.cpu().numpy()
 
+    # Flatten and convert to bytes
+    pos_bytes = pos_np.tobytes()
+    z_bytes = z_np.tobytes()
 
+    # Combine and hash
+    combined = pos_bytes + z_bytes
+    hash_digest = hashlib.sha256(combined).digest()
 
+    # Use first 4 or 8 bytes of hash to create seed int
+    seed = int.from_bytes(hash_digest[:4], byteorder='big', signed=False)
 
+    # Create numpy RandomState with seed
+    rng = np.random.RandomState(seed)
 
+    # Generate a random 3x3 matrix
+    random_matrix = rng.randn(3, 3)
+
+    # Use QR decomposition to get orthonormal matrix
+    q, r = np.linalg.qr(random_matrix)
+
+    # Ensure determinant is +1 (proper rotation)
+    if np.linalg.det(q) < 0:
+        q[:, 2] *= -1
+
+    # Convert to torch tensor on the right device and dtype
+    R = torch.tensor(q, dtype=data.pos.dtype, device=data.pos.device)
+
+    return R
+
+def get_canonical_rotation_matrix_qm7(data, method='closest'):
+    """
+    Get the rotation matrix to canonicalize points.
+
+    Args:
+        data (torch_geometric.data.Data): Contains pos, z, and optionally dipole.
+        method (str): 'closest', 'dipole', 'inertia', or 'dipole_inertia'.
+
+    Returns:
+        torch.Tensor: A 3x3 rotation matrix.
+    """
+    points = data.pos
+    if points.size(1) != 3:
+        raise ValueError("Input tensor must have dimensions N x 3.")
+    
+    from ase.data import atomic_masses
+    z = data.z.cpu().numpy()
+    masses = torch.tensor([atomic_masses[int(i)] for i in z], dtype=torch.float32, device=points.device)
+
+    # Center points for inertia/dipole methods
+    if method in ['inertia', 'dipole_inertia']:
+        ### currently not actually applying this to points, is this correct?  
+        center_of_mass = (points.T @ masses) / masses.sum()
+        points = points - center_of_mass
+
+    if method == 'closest':
+        norms = torch.norm(points, dim=1)
+        top_indices = torch.topk(norms, 2).indices
+        v1, v2 = points[top_indices[0]], points[top_indices[1]]
+
+        u1 = v1 / torch.norm(v1)
+        proj_v2_u1 = torch.dot(v2, u1) * u1
+        delta = v2 - proj_v2_u1
+        norm_delta = torch.norm(delta)
+        if norm_delta < 1e-6:
+            # fall back to identity rotation or some default
+            R = torch.eye(3, device=points.device)
+        else:
+
+            u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)
+            u3 = torch.cross(u1, u2)
+
+            R = torch.stack([u1, u2, u3], dim=1)
+            if torch.det(R) < 0:
+                R[:, 2] *= -1
+
+    elif method == 'dipole':
+        dipole_vector = data.dipole.mean(dim=0)
+        dipole_norm = torch.norm(dipole_vector)
+        if dipole_norm < 1e-6:
+            R = torch.eye(3, device=points.device)
+        else:
+            dipole_vector = dipole_vector / dipole_norm
+            z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+
+            if torch.allclose(dipole_vector, z_axis, atol=1e-5):
+                R = torch.eye(3, device=points.device, dtype=points.dtype)
+            else:
+                v = torch.cross(dipole_vector, z_axis)
+                s = torch.norm(v)
+                c = torch.dot(dipole_vector, z_axis)
+                vx = torch.tensor([
+                    [0, -v[2], v[1]],
+                    [v[2], 0, -v[0]],
+                    [-v[1], v[0], 0]
+                ], dtype=points.dtype, device=points.device)
+                R = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s**2 + 1e-8))
+                if torch.det(R) < 0:
+                    R[:, 2] *= -1
+
+    elif method == 'inertia':
+        I = torch.zeros(3, 3, device=points.device)
+        for i in range(points.shape[0]):
+            r = points[i]
+            m = masses[i]
+            I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
+        
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        idx = torch.argsort(eigvals)
+        R = eigvecs[:, idx]
+        if torch.det(R) < 0:
+            R[:, 2] *= -1
+
+    elif method == 'dipole_inertia':
+        dipole_vector = data.dipole.mean(dim=0)
+        dipole_norm = torch.norm(dipole_vector)
+        if dipole_norm < 1e-6:
+            print("Dipole moment is zero — falling back to 'inertia' alignment.")
+            return get_canonical_rotation_matrix_qm7(data, method='inertia')
+        
+        # Align dipole to z-axis
+        dipole_vector = dipole_vector / dipole_norm
+        z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+
+        v = torch.cross(dipole_vector, z_axis)
+        s = torch.norm(v)
+        c = torch.dot(dipole_vector, z_axis)
+        vx = torch.tensor([
+            [0, -v[2], v[1]],
+            [v[2], 0, -v[0]],
+            [-v[1], v[0], 0]
+        ], dtype=points.dtype, device=points.device)
+        Rz = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s ** 2 + 1e-8))
+        if torch.det(Rz) < 0:
+            Rz[:, 2] *= -1
+
+        # Rotate points to bring dipole to z-axis
+        aligned = points @ Rz
+
+        # Now apply inertia alignment in the xy-plane
+        I = torch.zeros(3, 3, device=points.device)
+        for i in range(aligned.shape[0]):
+            r = aligned[i]
+            m = masses[i]
+            I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
+
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        idx = torch.argsort(eigvals)
+        eigvecs = eigvecs[:, idx]
+        if torch.det(eigvecs) < 0:
+            eigvecs[:, 2] *= -1
+
+        # We fix the z-axis (dipole), so only adjust x-y
+        # Make sure eigvecs[:, 2] is aligned with z-axis
+        z_index = torch.argmax(torch.abs(eigvecs.T @ torch.tensor([0., 0., 1.], device=points.device)))
+        if z_index != 2:
+            # Permute columns to move z-axis to last
+            order = [i for i in range(3) if i != z_index] + [z_index]
+            eigvecs = eigvecs[:, order]
+
+        # Compose the two rotations
+        R = Rz @ eigvecs
+    elif method == 'hash':
+        # Generate a deterministic pseudo-random rotation matrix based on a hash of the input data
+        R = get_fixed_random_rotation_matrix(data)
+    else:
+        raise ValueError(f"Unknown method: {method}")
+
+    return R
+
+def canonicalize_qm7(data,method="closest"):
+    """
+    Canonicalizes the molecule in the QM7 dataset by applying a rotation matrix.
+    """
+    dev = data.pos.device
+    # Step 1: Get the rotation matrix
+    R = get_canonical_rotation_matrix_qm7(data, method=method)
+    R = torch.tensor(R, dtype=torch.float32, device=dev)
+
+    # Step 2: Apply the rotation matrix to the positions
+    rotated_positions = torch.einsum('ij,nj->ni', R, data.pos) #torch.matmul(points, R.T)
+    # Step 3: Apply the rotation matrix to the dipole moment
+    rotated_dipole = torch.einsum('ij,nj->ni', R, data.dipole) #torch.matmul(points, R.T)
+    rotated_alpha = rotate_symmetric_tensor(data.alpha_tensor,R,dev)
+    # rotated quadrupole
+    rotated_quadrupole = rotate_symmetric_tensor(data.quadrupole,R,dev)
+
+    data.pos = rotated_positions.clone().detach()
+    data.dipole = rotated_dipole.clone().detach()
+    data.alpha_tensor = rotated_alpha.clone().detach()
+    data.quadrupole = rotated_quadrupole.clone().detach()
+    return data
+
+def canonicalize_everything(MetaAugmentedDataset, method='closest'):
+    """
+    Canonicalizes all molecules in the dataset using the specified method.
+    """
+    for i, data in enumerate(MetaAugmentedDataset):
+        # print('canonicalizing', i)
+        data = canonicalize_qm7(data[0], method=method)
+        MetaAugmentedDataset[i][0] = data
+        MetaAugmentedDataset[i][1] = data.dipole[0,:]
+    return MetaAugmentedDataset
 
 # Apply rotation to a molecule
 def rotate_molecule(data, quaternion, mode='quaternion'):
@@ -168,6 +381,58 @@ def rotate_molecule(data, quaternion, mode='quaternion'):
 
     data.pos = rotated_positions.clone().detach() #torch.tensor(rotated_positions, dtype=torch.float32).to(dev)
     return data
+
+def rotate_symmetric_tensor(tensor,R, dev):
+    """
+    Assumes that the tensor X is stored in xx,yy,zz,xy,xz,yz format.
+    Rotates according to X'=RXR^T.
+    """
+    xx, yy, zz, xy, xz, yz = tensor.squeeze()
+    full = torch.tensor([
+        [xx, xy, xz],
+        [xy, yy, yz],
+        [xz, yz, zz],
+    ], dtype=torch.float32, device=dev)
+    rotated = R@full@R.T
+
+    rotated_6 = torch.tensor([
+            rotated[0, 0],  # xx
+            rotated[1, 1],  # yy
+            rotated[2, 2],  # zz
+            rotated[0, 1],  # xy
+            rotated[0, 2],  # xz
+            rotated[1, 2],  # yz
+    ], dtype=torch.float32, device=dev).unsqueeze(0)
+
+    return rotated_6
+
+
+def rotate_qm7_quantities(data, quaternion, mode='quaternion'):
+    """
+    Rotates all qm7 tensor quantities, note need to check how these are being rotated.
+    """
+    if mode == 'quaternion':
+      rotation = R.from_quat(quaternion)
+    else:
+      rotation = R.from_matrix(quaternion)
+    
+    dev = data.pos.device
+    rotation_matrix_torch = torch.tensor(rotation.as_matrix(), dtype=torch.float32, device=dev)
+
+    # Step 4: Apply the rotation matrix
+    rotated_positions = torch.einsum('ij,nj->ni', rotation_matrix_torch, data.pos) #torch.matmul(points, rotation_matrix_torch.T)
+    rotated_dipole = torch.einsum('ij,nj->ni', rotation_matrix_torch,data.dipole)
+    # polarizability
+    rotated_alpha = rotate_symmetric_tensor(data.alpha_tensor,rotation_matrix_torch,dev)
+    # rotated quadrupole
+    rotated_quadrupole = rotate_symmetric_tensor(data.quadrupole,rotation_matrix_torch,dev)
+
+    data.pos = rotated_positions.clone().detach()
+    data.dipole = rotated_dipole.clone().detach()
+    data.alpha_tensor = rotated_alpha.clone().detach()
+    data.quadrupole = rotated_quadrupole.clone().detach()
+    return data
+
 
 def canonicalize_molecule(data, method='closest'):
     rotated_positions = canonicalize_points(data.pos, method=method)
@@ -203,7 +468,9 @@ def canonicalize_toy_circle(data, method="unit"):
     Normalizes each 2D point to unit norm, then applies a scaling method.
 
     Parameters:
-    - data (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+    - data (tuple of length 2):
+        first is a (torch.Tensor): Shape (2,) for a single (x, y) point or (batch, 2) for a batch.
+        second is either a single label or a batch of labels
     - method (str): Scaling method. Options:
         - "unit": Keep unit norm.
         - "random": Scale using a deterministic pseudo-random factor in [0,1] based on hashing.
@@ -215,42 +482,75 @@ def canonicalize_toy_circle(data, method="unit"):
 
     # Normalize all points to unit norm
     #data = data[0] # ignore the label
-    norm = torch.norm(data, dim=-1, keepdim=True)  # Compute Euclidean norm
-    unit_data = data / norm  # Normalize to lie on the unit circle
+
+    pts, labels = data
+    norm = torch.norm(pts, dim=-1, keepdim=True)  # Compute Euclidean norm
+    unit_pts = pts / norm  # Normalize to lie on the unit circle
 
     if method == "unit":
-        return unit_data  # Already normalized, return as is
+        return unit_pts, labels  # Already normalized, return as is
 
     elif method == "random":
         # Compute a deterministic pseudo-random scale in [0,1] based on a hash of the input
-        hashed = torch.sin((unit_data * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
+        hashed = torch.sin((unit_pts * 31.337).sum(dim=-1, keepdim=True))  # Deterministic pseudo-random scaling
         scale = (hashed - hashed.floor())  # Map to [0, 1]
-        return unit_data * scale  # Scale the normalized data
+        return unit_pts * scale, labels  # Scale the normalized data
 
     elif method == "adversarial":
         # Assign scale 0.5 if x < 0, else 1.0
         # change next line if batch to unit_data[:, 0:1]
         # scale = torch.where(unit_data < 0, 0.5, 1.0)  # 
-        if unit_data[0] < 0:
+        if unit_pts[0] < 0:
             scale = 0.5
         else:
             scale = 1.0 
         # Extract x, scale accordingly
-        return unit_data * scale  # Scale the normalized data
+        return unit_pts * scale, labels  # Scale the normalized data
 
     else:
         raise ValueError(f"Unknown method: {method}")
-    
+
+def transform_swiss_roll_batch(data, idx):
+    # out of date - should include batch of labels
+    # but, this fxn is unused, so no need to update yet
+
+     # Suppose data is your (batch, 3) tensor on some device
+    # e.g., data = torch.randn(batch_size, 3, device=device)
+
+    # Sample 0 or 1 with equal probability for each batch element
+    random_bits = torch.randint(0, 2, (data.shape[0],), device=data.device)
+
+    # Set the last coordinate (i.e., column 2) to the sampled values
+    data[:, 2] = random_bits
+    return data
+
+def transform_swiss_roll(data, idx):
+    # is NOT memoized - different transform each time
+
+    # INCLUDES label
+
+     # Suppose data is your (batch, 3) tensor on some device
+    # e.g., data = torch.randn(batch_size, 3, device=device)
+
+    # Sample 0 or 1 with equal probability for each batch element
+    coords = data[0]
+    random_bit = torch.randint(0, 2, [1]).to(coords.device)
+
+    # Set the last coordinate (i.e., column 2) to the sampled values
+    coords[2] = random_bit
+
+    return coords, data[1]
 
 
 def canonicalize_swiss_roll(data, idx, method=None):
+    points, labels = data
     if method == 'vanilla':
-        data[:, 2] = 0.0 # vanilla swiss roll
+        points[:, 2] = 0.0 # vanilla swiss roll
     elif method == 'label':
-        data[:, 2] = idx.float() # z the same as label
+        points[:, 2] = idx.float() # z the same as label
     else:
         raise ValueError(f"Unknown method: {method}")
-    return data
+    return points, labels
 
 
 def init_weights(module):
@@ -327,6 +627,20 @@ def plot_decision_boundary(model, dataloader, savename, resolution=200, title=No
         plt.savefig(savename)
         plt.close()
 
+
+
+def init_weights(module):
+    if isinstance(module, nn.Linear):
+        # Example: Kaiming Uniform initialization (non-zero by default)
+        nn.init.kaiming_uniform_(module.weight, a=math.sqrt(5))
+        if module.bias is not None:
+            fan_in, _ = nn.init._calculate_fan_in_and_fan_out(module.weight)
+            bound = 1 / math.sqrt(fan_in)
+            nn.init.uniform_(module.bias, -bound, bound)
+    
+    # Add additional initializations if needed:
+    # elif isinstance(module, nn.Conv2d): ...
+
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
@@ -398,7 +712,7 @@ def apply_fwd_pass(model, data, dataset_type="qm9", max_nodes=29,filter_mol=None
         data.x = torch.cat([data.x,data.pos], dim=1)
         outputs = model(data.x,data.edge_index,data.edge_attr,data.batch)
     elif 'E3' in str(type(model)):
-        data = preprocess(data,dataset_type=dataset_type)
+        data = preprocess(data,dataset_type=dataset_type,needs_edge_index=True)
         outputs = model(data)
     elif 'Graphormer' in str(type(model)):
         x,mask = preprocess(data, dataset_type = dataset_type, max_nodes=max_nodes,filter_mol=filter_mol)
@@ -427,13 +741,104 @@ def unnormalize_outputs(arr, means, stds):
     # means is 1 x d, stds is 1 x d
     return (arr * stds) + means
 
-def qm9_regression_mae(outputs, targets, means, stds):
-    means = means.to(outputs.device)
-    stds = stds.to(outputs.device)
-    unnorm_outputs = unnormalize_outputs(outputs, means, stds)
-    unnorm_targets = unnormalize_outputs(targets, means, stds)
+def qm9_regression_mae(outputs, targets, means, stds, normalize=True):
+    if not normalize:
+        unnorm_outputs = outputs
+        unnorm_targets = targets
+    else:
+        means = means.to(outputs.device)
+        stds = stds.to(outputs.device)
+        unnorm_outputs = unnormalize_outputs(outputs, means, stds)
+        unnorm_targets = unnormalize_outputs(targets, means, stds)
+    
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
+
+def is_rotation_matrix(R: torch.Tensor, atol=1e-5) -> bool:
+    """
+    Checks if a 3x3 matrix is a valid rotation matrix.
+    Args:
+        R: Tensor of shape (3, 3)
+        atol: Absolute tolerance for floating point comparison
+    Returns:
+        True if R is a rotation matrix, False otherwise
+    """
+    if R.shape != (3, 3):
+        return False
+    should_be_identity = R.T @ R
+    I = torch.eye(3, dtype=R.dtype, device=R.device)
+    is_orthogonal = torch.allclose(should_be_identity, I, atol=atol)
+    has_det_one = torch.allclose(torch.det(R), torch.tensor(1.0, dtype=R.dtype, device=R.device), atol=atol)
+    return is_orthogonal and has_det_one
+
+def batch_is_rotation_matrix(R_batch: torch.Tensor, atol=1e-5) -> torch.Tensor:
+    """
+    Checks if each matrix in a batch is a valid rotation matrix.
+    Args:
+        R_batch: Tensor of shape (batch_size, 3, 3)
+        atol: Absolute tolerance for floating point comparison
+    Returns:
+        Boolean tensor of shape (batch_size,) where each element is True if the corresponding matrix is a rotation matrix
+    """
+    batch_size = R_batch.shape[0]
+    I = torch.eye(3, dtype=R_batch.dtype, device=R_batch.device)
+    is_orthogonal = torch.allclose(R_batch @ R_batch.transpose(1, 2), I[None, :, :], atol=atol)
+    dets = torch.det(R_batch)
+    has_det_one = torch.allclose(dets, torch.ones_like(dets), atol=atol)
+    return is_orthogonal and has_det_one  # returns bool not tensor
+
+# If you want to return per-matrix bool tensor, instead do:
+def batch_is_rotation_matrix_elementwise(R_batch: torch.Tensor, atol=1e-5) -> torch.Tensor:
+    """
+    Elementwise check: returns a boolean tensor indicating which matrices are valid rotation matrices.
+    """
+    I = torch.eye(3, dtype=R_batch.dtype, device=R_batch.device).expand(R_batch.shape[0], -1, -1)
+    orthogonality_check = torch.allclose(R_batch @ R_batch.transpose(1, 2), I, atol=atol)
+    det_check = torch.isclose(torch.det(R_batch), torch.tensor(1.0, dtype=R_batch.dtype, device=R_batch.device), atol=atol)
+    return orthogonality_check & det_check
+
+def average_rotation_angle(rot1: torch.Tensor, rot2: torch.Tensor, to_float=True) -> torch.Tensor:
+    """
+    Computes the average rotation angle (in radians) between corresponding rotation matrices.
+    
+    Args:
+        rot1: Tensor of shape (B, 3, 3)
+        rot2: Tensor of shape (B, 3, 3)
+    
+    Returns:
+        Scalar tensor: average angle in radians
+    """
+    assert rot1.shape == rot2.shape and rot1.shape[1:] == (3, 3), "Inputs must be B x 3 x 3 rotation matrices"
+    
+    R_rel = torch.matmul(rot1.transpose(1, 2), rot2)  # shape: (B, 3, 3)
+    trace = R_rel[:, 0, 0] + R_rel[:, 1, 1] + R_rel[:, 2, 2]  # shape: (B,)
+    cos_theta = (trace - 1) / 2
+    cos_theta = torch.clamp(cos_theta, -1.0, 1.0)
+    angles = torch.acos(cos_theta)  # shape: (B,)
+    degree_angles = angles * 180 /(2 * torch.pi)
+
+    mn = degree_angles.mean()
+    if to_float:
+        return float(mn.data)
+    else:
+        return mn
+
+def rotation_error(outputs, targets, check_rot=False, to_float=True):
+    # outputs and targets are each assumed to be batch x 9
+    # have been output by gram-schmidt process
+    batch, d = outputs.shape
+    if d != 9:
+        print('Error: outputs is shape', outputs.shape, 'but was expecting batch x 9')
+    rot1 = outputs.reshape(batch, 3, 3)
+    rot2 = targets.reshape(batch, 3, 3)
+
+    # make sure they are rotation matrices
+    if check_rot:
+        print('outputs are rotations?', batch_is_rotation_matrix(rot1))
+        print('targets are rotations?', batch_is_rotation_matrix(rot2))
+    
+    return average_rotation_angle(rot1, rot2, to_float=to_float)
+
 
 def check_equivariance(train_loader, model):
 
@@ -503,53 +908,52 @@ def smush_for_MLP(tensor_list):
     return torch.cat(flattened, dim=1)
 
 # Data Preparation
-def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
+def preprocess(data, dataset_type="qm9", max_nodes=29, filter_mol='None', needs_edge_index=False):
     """
-    Converts data to padded batch format with mask.
+    Converts data to padded batch format with mask. 
+    Note the edge_index for if it's a graph based model with the QM9 dataset.
     """
 
-    if dataset_type == "qm9_e3nn":
-        import e3nn
+    if dataset_type == "qm9_e3nn" or (dataset_type == "qm9_atomic" and needs_edge_index):
         import e3tools
-        # second argument corresponds to the maximum radius, default is 5.0
-        # don't use bond_mask for now, see https://github.com/prescient-design/e3tools/blob/main/examples/train_qm9.py#L100
-        ### something going wrong with this???
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        data.edge_index = e3tools.radius_graph(data.pos, 5.0, data.batch)
         return data
-    if dataset_type == "qm9_point_clouds":
+
+    elif dataset_type == "qm9_point_clouds":
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
-    if dataset_type == "qm9" or dataset_type == "local_qm9":
-        # changing to just use atom types for now
-        node_feats = torch.cat((data.z[:,None], data.pos), 1) # new addition
+
+    elif dataset_type in ["qm9", "local_qm9", "qm9_atomic"]:
+        node_feats = torch.cat((data.z[:, None], data.pos), dim=1)
         node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
         return node_features, mask
+    
+    elif dataset_type == "qm7":
+        node_feats = torch.cat((data.z[:,None], data.pos), dim=1)
+        node_features, mask = to_dense_batch(node_feats, batch=data.batch, max_num_nodes=max_nodes)
+        return node_features, mask
+
     elif dataset_type == "md17":
-        # For this task, we just need the positions of the atoms
-        pos = data.pos  # Positions of atoms (num_nodes, 3)
-        atom_types = data.z
-        node_features = torch.cat((atom_types[:,None],pos), 1)
-        # Use `to_dense_batch` to group features by batch
+        node_features = torch.cat((data.z[:, None], data.pos), dim=1)
         node_features, mask = to_dense_batch(node_features, batch=data.batch)
         return node_features, mask
+
     elif dataset_type == "oc20":
-        # filter for catalyst/part of substrate, only applied to oc20
         if filter_mol != 'None':
-            pos = data.pos[torch.where(data.tags==filter_mol)]
-            atom_types = data.atomic_numbers[torch.where(data.tags==filter_mol)]
-            batch = data.batch[torch.where(data.tags==filter_mol)]
+            mask = data.tags == filter_mol
+            pos = data.pos[mask]
+            atom_types = data.atomic_numbers[mask]
+            batch = data.batch[mask]
         else:
             pos = data.pos
             atom_types = data.atomic_numbers
             batch = data.batch
-        #pos = data.pos
-        #atom_types = data.atomic_numbers
-        #batch = data.batch
-        node_features = torch.cat((atom_types[:,None],pos), 1)
-        # Use `to_dense_batch` to group features by batch
+
+        node_features = torch.cat((atom_types[:, None], pos), dim=1)
         node_features, mask = to_dense_batch(node_features, batch=batch)
         return node_features, mask
-    elif dataset_type == 'toycircle':
+
+    elif dataset_type == "toycircle":
         return data
     elif dataset_type == 'modelnet':
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=1024)
@@ -579,6 +983,7 @@ def preprocess_data_for_MLP(data, max_nodes=29, input_dim=11):
 def new_empty_dict(existing_dict, value=[]): 
     new_dict = {}
     for ky, _ in existing_dict.items():
+        new_dict[ky] = value
         if hasattr(value, 'copy'):
             new_dict[ky] = value.copy()
         else:
@@ -590,10 +995,19 @@ def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     try:
         for ky, val in dct.items():
             if len(val) == 0:
-                # added for pvalue because we don't use validation
                 continue
-            if type(val) == list and type(val[0]) == torch.Tensor:
-                val = [elt.cpu()[7] for elt in val]
+            if isinstance(val, list) and isinstance(val[0], torch.Tensor):
+                # Check if tensor has more than one element
+                if val[0].numel() > 1:
+                    # For multi-output case, choose the 7th if it exists
+                    # This is how it was before, probably should change this
+                    if val[0].numel() > 7:
+                        val = [elt.cpu()[7].item() for elt in val]
+                    else:
+                        print(f"⚠️ Skipping key '{ky}' – tensor too short for index 7")
+                        continue
+                else:
+                    val = [elt.item() for elt in val]
             plt.plot(val, label=ky)
     except Exception as e:
         print(val)
@@ -604,6 +1018,7 @@ def simple_loss_plot(dct, savename, show=False, xlabel='Epoch', ylabel='Loss'):
     plt.savefig(savename)
     if show:
         plt.show()
+
 
 def plot_results(results, save_prefix, aux_criteria, show=False):
     loss_dict = {'train': results['train_losses'], 'val': results['val_losses'], 'test': results['test_losses']}
@@ -648,6 +1063,73 @@ def get_qm9_means_stds(qm9dataset,target="All"):
         stds = torch.zeros((1, 19)) if target == "All" else torch.zeros((1, 1))
     return means, stds
 
+def get_qm9_atomic_means_stds(qm9dataset, target="All"):
+    included_idxs, excluded_idxs = qm9dataset.included_idxs, qm9dataset.excluded_idxs
+    try:
+        all_y = []
+        for ind in included_idxs:
+            data = qm9dataset[ind]
+            y = data.y
+            if y.dim() == 1:
+                y = y.view(1, -1)
+            all_y.append(y)
+        all_y = torch.cat(all_y, dim=0)  # shape: [N, 19] or [N, 20]
+
+        if target == "All":
+            means = all_y.mean(dim=0, keepdim=True)
+            stds = all_y.std(dim=0, keepdim=True)
+        else:
+            prop_idx = get_qm9_ind(target)
+            means = all_y[:, prop_idx].mean(dim=0, keepdim=True).view(1,1)
+            stds = all_y[:, prop_idx].std(dim=0, keepdim=True).view(1,1)
+    except Exception as e:
+        print(f"[Warning] Failed to compute stats: {e}")
+        if target == "All":
+            means = torch.zeros((1, all_y.shape[1] if 'all_y' in locals() else 19))
+            stds = torch.zeros((1, all_y.shape[1] if 'all_y' in locals() else 19))
+        else:
+            means = torch.zeros((1, 1))
+            stds = torch.zeros((1, 1))
+
+    return means, stds
+
+def get_qm7_means_stds(qm7dataset, target="dipole"):
+    """
+    Computes mean and std for a specified tensor target in the QM7 dataset.
+    
+    Args:
+        qm7dataset (list of Data): List of torch_geometric.data.Data objects.
+        target (str): One of "alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", or "quadrupole".
+        
+    Returns:
+        mean (torch.Tensor): Mean per component.
+        std (torch.Tensor): Std per component.
+    """
+    if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
+        raise ValueError(f"Unsupported target: {target}")
+
+    # Collect all target values
+    target_list = []
+
+    for data in qm7dataset:
+        val = getattr(data, target)
+
+        if val.dim() == 0:  # scalar, shape ()
+            val = val.unsqueeze(0)
+        elif val.dim() == 2 and val.shape[0] == 1:  # (1, D)
+            val = val.squeeze(0)  # Make it (D,)
+        # otherwise assume val is already 1D
+
+        target_list.append(val)
+
+    target_tensor = torch.stack(target_list, dim=0)  # Shape: (N, D)
+    
+    mean = target_tensor.mean(dim=0,keepdim=True)
+    std = target_tensor.std(dim=0,keepdim=True)
+
+    return mean, std
+
+
 def get_md17_means_stds(md17dataset):
     means = md17dataset.data.energy.mean(dim=0, keepdim=True)
     stds = md17dataset.data.energy.std(dim=0, keepdim=True)
@@ -657,6 +1139,15 @@ def get_oc20_means_stds(oc20dataset):
     means = oc20dataset.energy.mean(dim=0, keepdim=True)
     stds = oc20dataset.energy.std(dim=0, keepdim=True)
     return means, stds
+
+def get_label_g_from_gx(data, transform_return_g_operator):
+    # does NOT support memoization, only randomized transforms, because idx isn't passed in to the label operator
+    transformed_data, g = transform_return_g_operator(data, -1)
+
+    dev = data.pos.device
+    rotation_matrix_vectorized_torch = torch.tensor(g.as_matrix(), dtype=torch.float32, device=dev).reshape(-1)
+
+    return transformed_data, rotation_matrix_vectorized_torch # may want to change this
 
 def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
     # adding predicting a particular target or not
@@ -675,6 +1166,20 @@ def get_label_from_modelnet_element(data):
     return data, label
 
 
+def get_label_from_qm9_element_atomic(data, means, stds, target="All"):
+    if target == "All":
+        label = (data.y - means) / stds
+    else:
+        prop_idx = get_qm9_ind(target)
+        label = (data.y[:, prop_idx] - means[0, :]) / stds[0, :]
+    return data, label
+
+def get_label_from_qm7_element(data, means, stds, target="dipole"):
+    if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
+        raise ValueError(f"Unsupported target: {target}")
+    val = getattr(data,target)
+    label = val[0,:]#= (val[0,:]-means[0,:])/stds[0,:]
+    return data, label
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
@@ -693,6 +1198,7 @@ def get_label_from_swiss_roll_element(data):
     label = data[1]
     return data[0], label
 
+###TODO maybe combine these rotation functions into one with equivariant argument
 def memoized_rotation(data, idx, fixed_quaternions):
     qlen = len(fixed_quaternions)
     if idx > qlen:
@@ -700,11 +1206,21 @@ def memoized_rotation(data, idx, fixed_quaternions):
     new_data = rotate_molecule(data, fixed_quaternions[idx % qlen])
     return new_data
 
-def randomized_rotation(data, idx, fixed_quaternions):
+def randomized_rotation(data, idx, fixed_quaternions, return_g=False):
     total = len(fixed_quaternions)
     id_use = int(torch.randint(total, (1,)))
     new_data = rotate_molecule(data, fixed_quaternions[id_use])
+    if return_g:
+        return new_data, R.from_quat(fixed_quaternions[id_use])
+    else:
+        return new_data
+
+def randomized_rotation_qm7(data, idx, fixed_quaternions):
+    total = len(fixed_quaternions)
+    id_use = int(torch.randint(total, (1,)))
+    new_data = rotate_qm7_quantities(data, fixed_quaternions[id_use])
     return new_data
+
 
 def center_coords(coords):
     center = torch.sum(coords, 0) / 3
@@ -771,6 +1287,42 @@ def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
 
     
     return mol
+
+def qm9_species_to_atomic_numbers(z):
+    qm9_atomic_numbers = np.array([1, 6, 7, 8, 9])
+    return qm9_atomic_numbers[z]
+
+def visualize_qm9_atomic_data(data, savename=None):
+    from openbabel import pybel
+    # Prepare the XYZ string exactly as before
+    # note the QM9 atomic dataset has species instead of the raw atomic numbers
+    atom_numbers = qm9_species_to_atomic_numbers(data.z)
+    xyz_lines = [f"{len(data.z)}\n\n"]
+    for z_val, coord in zip(atom_numbers, data.pos):
+        sym = Chem.GetPeriodicTable().GetElementSymbol(int(z_val))
+        xyz_lines.append(f"{sym} {coord[0]:.4f} {coord[1]:.4f} {coord[2]:.4f}\n")
+    xyz_str = "".join(xyz_lines)
+
+    mol_ob = pybel.readstring("xyz", xyz_str)
+    mol_block_str = mol_ob.write("mol")
+    mol = Chem.MolFromMolBlock(mol_block_str, removeHs=False)
+
+    # Calculate formula
+    formula = rdMolDescriptors.CalcMolFormula(mol)
+
+    view = py3Dmol.view(
+        data=Chem.MolToMolBlock(mol),
+        style={"stick": {}, "sphere": {"scale": 0.3}}
+    )
+    view.zoomTo()
+
+    if savename is not None:
+        html = f"<h3>Molecular formula: {formula}</h3>\n" + view._make_html()
+        with open(savename, "w") as f:
+            f.write(html)
+    else:
+        print(f"Molecular formula: {formula}")
+        view.show()
 
 def visualize_qm9_data(data, savename=None):
     mol = to_rdkit_molecule(data)
@@ -863,3 +1415,181 @@ def extract_neighborhood_graphs(data, k=5):
         graphs.append(sub_data)
 
     return graphs
+
+
+def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbose=False):    
+    
+    # Extract the local subgraph
+    mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
+    neighbor_nodes = data.edge_index[:, mask].unique()
+    neighbor_nodes_bool = torch.zeros(data.pos.shape[0]).bool()
+    neighbor_nodes_bool[neighbor_nodes] = True
+    
+    # Get the subgraph of neighbors
+    sub_edge_index, node_map = subgraph(neighbor_nodes, data.edge_index, relabel_nodes=True)
+    
+    # -----------------------------
+    # Step 2: Extract Node and Edge Features
+    # -----------------------------
+    # Subselect node features
+    #sub_x = data.x[neighbor_nodes]  # Keep only the relevant nodes' features
+    
+    # Subselect edge features based on the new subgraph
+    edge_mask = mask.nonzero().squeeze()  # Indices of edges in the original graph
+    #sub_edge_attr = data.edge_attr[edge_mask] if data.edge_attr is not None else None
+    
+    # -----------------------------
+    # Step 3: Create New Data Object
+    # -----------------------------
+    # sub_data = copy.deepcopy(data)
+    # sub_data.x = sub_x
+    # sub_data.edge_index = sub_edge_index
+    # sub_data.edge_attr = sub_edge_attr
+    # sub_data.pos = data.pos[neighbor_nodes, :]
+    # sub_data.z = data.z[neighbor_nodes]
+
+    if idx_to_use == None:
+        idx_to_use = data.idx 
+    else:
+        idx_to_use = idx_to_use
+    sub_data = torch_geometric.data.Data(
+        #x=sub_x, 
+        edge_index=sub_edge_index, 
+        #edge_attr=sub_edge_attr,
+        pos=data.pos[neighbor_nodes, :],
+        z=data.z[neighbor_nodes],
+        #smiles=data.smiles,
+        #name=data.name,
+        idx=idx_to_use,
+        y=data.y  # Keep the same target label
+    )
+
+    # Data(x=sub_x, edge_index=sub_edge_index, edge_attr=sub_edge_attr, pos=, z=, y=data.y)
+    
+    if verbose:
+        print("Neighbors:", neighbor_nodes.tolist())
+        print("Subgraph Edges:\n", sub_edge_index)
+
+    return sub_data
+
+def extract_neighborhood_graphs(data, k=5):
+    """Extracts local neighborhood graphs from a molecule graph."""
+    graphs = []
+    num_nodes = data.x.size(0)
+
+    for node_idx in range(num_nodes):
+        # Find the k-hop subgraph for the given node
+        edge_index, _, mask = torch_geometric.utils.subgraph(subset=[node_idx], edge_index=data.edge_index, relabel_nodes=True, return_edge_mask=True)
+
+        print('edge_index', edge_index.shape, 'mask', mask.shape)
+        
+        # Create a new data object for the subgraph
+        sub_data = torch_geometric.data.Data(
+            x=data.x[mask], 
+            edge_index=edge_index, 
+            y=data.y  # Keep the same target label
+        )
+        graphs.append(sub_data)
+
+    return graphs
+
+
+def remove_uncharacterized_molecules(
+    root_dir: str,
+):
+    """Remove molecules from the Atomic QM9 dataset that are uncharacterized.
+    Removing file clean-up in case multiple runs are done in parallel (may encounter file lock errors).
+    """
+    from atomic_datasets.utils import download_url
+    def is_int(string: str) -> bool:
+        try:
+            int(string)
+            return True
+        except:
+            return False
+
+    print("Dropping uncharacterized molecules.")
+    gdb9_url_excluded = "https://springernature.figshare.com/ndownloader/files/3195404"
+    gdb9_txt_excluded = download_url(gdb9_url_excluded, root_dir)
+
+    # First, get list of excluded indices.
+    excluded_strings = []
+    with open(gdb9_txt_excluded) as f:
+        lines = f.readlines()
+        excluded_strings = [line.split()[0] for line in lines if len(line.split()) > 0]
+
+    excluded_idxs = [int(idx) - 1 for idx in excluded_strings if is_int(idx)]
+
+    assert len(excluded_idxs) == 3054, (
+        f"There should be exactly 3054 excluded molecule. Found {len(excluded_idxs)}"
+    )
+
+    # Now, create a list of included indices.
+    Ngdb9 = 133885
+    included_idxs = np.array(sorted(list(set(range(Ngdb9)) - set(excluded_idxs))))
+    return included_idxs, excluded_idxs
+
+def parse_qm7_xyz_to_data(filepath,canon=False,canon_method="dipole_inertia"):
+    """
+    Reads a .xyz file from https://www.nature.com/articles/s41597-019-0157-8#Tab2 
+    at the CCSD level of theory containing polarizability, dipole, and quadrupole moments
+    into a torch_geometric.data.Data object for further processing.
+    """
+    from ase.data import atomic_numbers
+
+    with open(filepath) as f:
+        lines = f.readlines()
+
+    num_atoms = int(lines[0])
+    prop_line = lines[1].strip().split(',')
+
+    props = list(map(float, prop_line[1:]))  # Skip the tag "Properties"
+
+    # Polarizabilities
+    alpha_iso = torch.tensor([props[0]], dtype=torch.float32)
+    alpha_aniso = torch.tensor([props[1]], dtype=torch.float32)
+
+    # Polarizability tensor as (1,6): [xx, yy, zz, xy, xz, yz]
+    alpha_tensor = torch.tensor(props[2:8], dtype=torch.float32).unsqueeze(0)
+    #torch.tensor([[props[2], props[3], props[4], props[5], props[6], props[7]]], dtype=torch.float32)
+
+    # Quadrupole tensor as (1,6): [xx, yy, zz, xy, xz, yz]
+    quadrupole_tensor = torch.tensor(props[11:17], dtype=torch.float32).unsqueeze(0)
+    #quadrupole_tensor = torch.tensor([[props[11], props[12], props[13], props[14], props[15], props[16]]], dtype=torch.float32)
+
+
+    # Dipole moment μ
+    dipole_vector = torch.tensor(props[8:11], dtype=torch.float32).unsqueeze(0)
+
+    # Atom data
+    atom_lines = lines[2:2 + num_atoms]
+    positions = []
+    atomic_nums = []
+
+    for line in atom_lines:
+        parts = line.strip().split()
+        symbol = parts[0]
+        coords = list(map(float, parts[1:4]))
+
+        atomic_nums.append(atomic_numbers[symbol])
+        positions.append(coords)
+
+    pos = torch.tensor(positions, dtype=torch.float32)
+    z = torch.tensor(atomic_nums, dtype=torch.long)#.unsqueeze(1)
+    name = os.path.splitext(os.path.basename(filepath))[0]
+
+    data = torch_geometric.data.Data(
+        z=z,
+        pos=pos,
+        alpha_iso=alpha_iso,
+        alpha_aniso=alpha_aniso,
+        alpha_tensor=alpha_tensor,
+        dipole=dipole_vector,
+        quadrupole=quadrupole_tensor,
+    )
+    data.name=name
+    if canon == False:
+        return data
+    else:
+        data = canonicalize_qm7(data, method=canon_method)
+        return data

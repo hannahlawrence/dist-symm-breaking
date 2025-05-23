@@ -22,6 +22,8 @@ import e3tools.nn
 from typing import Callable, Tuple
 from torch import Tensor
 from torch_geometric.nn import knn_graph
+from torchvision import datasets, transforms
+import random
 
 torch._C._jit_set_profiling_mode(False)
 torch._C._jit_set_profiling_executor(False)
@@ -322,8 +324,8 @@ class TransformerModel(nn.Module):
         x: [batch_size, max_nodes, num_node_features]
         mask: [batch_size, max_nodes], binary mask for padding
         """
-
-        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
+        ### TODO: need to change this not to be hardcoded!!!
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=self.max_nodes, filter_mol=kwargs['filter_mol'])
 
         # Embed nodes
         # Note this currently assumes only atom types are passed in
@@ -360,6 +362,18 @@ class TransformerModel(nn.Module):
         pooled = torch.sum(out * mask.unsqueeze(-1), dim=1) / mask.sum(dim=1, keepdim=True)
 
         return pooled  # shape: [batch_size, hidden_dim]
+
+class TransformerforRotModel(nn.Module):
+    def __init__(self, make_rotation=False, **kwargs): #num_node_features, hidden_dim, num_heads, num_layers, output_dim, num_inputs_without_pos = 1, max_nodes=29,use_all_encoding =False):
+        super().__init__()
+        self.transformer = TransformerModel(**kwargs)
+        self.make_rotation = make_rotation
+
+    def forward(self, data, **kwargs):
+        rots = self.transformer(data, **kwargs) # batch x 9
+        if self.make_rotation:
+            rots = safe_gram_schmidt_to_rotation_matrix(rots[:, 0:6], eps=1e-6)
+        return rots.reshape(rots.shape[0], -1)
 
 
 class TransformerForMD17Rotation(torch.nn.Module):
@@ -515,6 +529,113 @@ class CustomMLP(nn.Module):
 
 import torch.nn.functional as F
 
+import torch.nn.functional as F
+
+class C2LiftLayer(nn.Module):
+    def __init__(self, n_input=3, n_output=256):
+        super().__init__()
+        self.fc1 = nn.Sequential(
+            nn.Linear(n_input, n_output),
+            nn.ReLU(inplace=True),
+        )   
+    
+    def forward(self, x, **kwargs):
+        x0 = x
+        x_ = x[:, :2]
+        x_flip = 1 - x[:, 2]
+        x1 = torch.cat([x_, x_flip.unsqueeze(1)], dim=1)
+        feature1 = self.fc1(x0)
+        feature2 = self.fc1(x1)
+        return torch.cat([feature1, feature2], dim=1)
+    
+class C2EMLP(nn.Module):
+    def __init__(self, n_input=256, n_output=256, activation="relu"):
+        super().__init__()
+        self.n_input = n_input
+        self.n_output = n_output
+        self.activation = activation
+        
+        self.weights = torch.nn.Parameter(torch.zeros(1, n_output, n_input * 2))
+        torch.nn.init.kaiming_uniform_(self.weights.data)
+        self.bias = torch.nn.Parameter(torch.randn(n_output))
+    
+    def generate_weights_bank(self):
+        weights_bank = []
+        W0 = self.weights.clone()
+        weights_bank.append(W0)
+        
+        W1 = torch.zeros_like(W0)
+        W1[:, :, :self.n_input] = W0[:, :, self.n_input:]
+        W1[:, :, self.n_input:] = W0[:, :, :self.n_input]
+        weights_bank.append(W1)
+        
+        return torch.stack(weights_bank, dim=0)
+
+    def forward(self, x, **kwargs):
+        batch_size = x.shape[0]
+        
+        weights_bank = self.generate_weights_bank()  # [2, 1, n_output, n_input*2]
+        weights = weights_bank.squeeze(1)  # [2, n_output, n_input*2]
+        
+        weights = weights.reshape(2 * self.n_output, self.n_input * 2)
+        
+        bias = self.bias.repeat(2)
+        
+        x = F.linear(x, weights, bias)
+        # print(x.shape)
+        
+        x = x.view(batch_size, 2, self.n_output)
+
+        if self.activation:
+            if self.activation == "leaky_relu":
+                x = F.leaky_relu(x)
+            elif self.activation == "relu":
+                x = F.relu(x)
+            elif self.activation == "elu":
+                x = F.elu(x)
+            else:
+                raise ValueError('Wrong Activation Function')
+        
+        return x.reshape(batch_size, -1)
+
+class C2Canonicalization(nn.Module):
+    def __init__(self, n_input=3, hidden_dim=512, beta=1.0, output_g=False):
+        super().__init__()
+        self.beta = beta
+        self.network = nn.Sequential(C2LiftLayer(n_input=n_input, n_output=hidden_dim),
+                                # C2EMLP(n_input=hidden_dim, n_output=hidden_dim, activation="relu"),
+                                C2EMLP(n_input=hidden_dim, n_output=1, activation=None))
+        self.output_g = output_g
+
+    def forward(self, x, output_g=None):
+
+        x_ = x[:, :2]
+        x_flip = 1 - x[:, 2]
+        x_trans = torch.cat([x_, x_flip.unsqueeze(1)], dim=1)
+
+        x_3 = self.network(x)
+
+        group_one_hot = F.one_hot(x_3.argmax(dim=-1), num_classes=x_3.shape[-1])
+        group_soft = F.softmax(self.beta * x_3, dim=-1)
+        if self.training:
+            flip_group = group_one_hot + group_soft - group_soft.detach()
+            # flip_group = group_soft
+        else:
+            flip_group = group_one_hot
+        # print("flip_group.shape", flip_group.shape)
+        # print("flip_group", flip_group)
+        
+        x_canonical = x * flip_group[:, 0].unsqueeze(1) + x_trans * flip_group[:, 1].unsqueeze(1)
+        
+        if output_g is None: # can override the input
+            do_output_g = self.output_g
+        else:
+            do_output_g = output_g
+        if do_output_g:
+            return torch.abs(x[:,-1:] - x_canonical[:, -1:])
+        else:
+            return x_canonical
+
 def safe_gram_schmidt_to_rotation_matrix(vectors, eps=1e-6):
     """
     Converts a batch of 6D vectors to 3x3 rotation matrices using Gram-Schmidt,
@@ -626,11 +747,17 @@ class E3ConvNet(nn.Module):
             irreps_out=self.irreps_out,
             irreps_hidden_list=[self.irreps_hidden],
         )
+        if 'reshape_out' in kwargs.keys():
+            self.reshape_out = kwargs['reshape_out']
+        else:
+            self.reshape_out = False
 
     @torch._dynamo.disable
     def process_input(data):
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        if "edge_index" not in data or data["edge_index"] is None:
+            data["edge_index"] = e3tools.radius_graph(data["pos"], 5.0, data.get("batch", None))
         return data
+
 
     def forward(
         self,
@@ -640,7 +767,6 @@ class E3ConvNet(nn.Module):
         """Forward pass of the E3Conv model."""
 
         #data = self.process_input(data)
-
         # Extract edge attributes.
         pos = data["pos"]
         edge_index = data["edge_index"]
@@ -681,9 +807,13 @@ class E3ConvNet(nn.Module):
 
         global_attr = self.output_head(global_attr)
 
+        # print('global_attr', global_attr.shape)
+        # print('global_attr first few', global_attr[0:3])
         if self.for_canon:
             gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
             # reshape?
+            if self.reshape_out:
+                return gs_out.reshape(gs_out.shape[0], -1)
             return gs_out
         else:
             return global_attr
@@ -998,7 +1128,7 @@ class NonLinear(nn.Module):
         self.layer1 = nn.Linear(input, hidden)
         self.layer2 = nn.Linear(hidden, output_size)
 
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         x = F.gelu(self.layer1(x))
         x = self.layer2(x)
         return x
@@ -1053,6 +1183,8 @@ class NodeTaskHead(nn.Module):
 
 class Graphormer3D(nn.Module):
     def __init__(self,
+                 num_inputs_without_pos,
+                 num_outputs,
                  embed_dim=128,
                  ffn_embed_dim=128,
                  attention_heads=32,
@@ -1063,8 +1195,9 @@ class Graphormer3D(nn.Module):
                  blocks=4,
                  layers=8,
                  num_kernel=32,
-                 num_outputs=1,  # this should match len(target_names)
-                 num_inputs_without_pos=11,
+                 #num_outputs=1,  # this should match len(target_names)
+                 #num_inputs_without_pos=11,
+                 use_absolute_pos=True, #for energies, the model is invariant if we don't use absolute positions
                  **kwargs):
         super().__init__()
 
@@ -1081,6 +1214,8 @@ class Graphormer3D(nn.Module):
 
         self.atom_encoder = nn.Embedding(self.atom_types, embed_dim, padding_idx=0)
         self.tag_encoder = nn.Embedding(num_inputs_without_pos, embed_dim)
+        self.pos_embedding = nn.Linear(3, embed_dim)
+        self.use_absolute_pos = use_absolute_pos
 
         self.layers = nn.ModuleList([
             Graphormer3DEncoderLayer(
@@ -1114,7 +1249,7 @@ class Graphormer3D(nn.Module):
         # Embed nodes
         # Note this currently assumes only atom types are passed in
         atoms = x[:,:,0].long()
-        pos = x[:,:,1:]
+        pos = x[:,:,1:].float()
         padding_mask = atoms.eq(0)
 
         n_graph, n_node = atoms.size()
@@ -1128,10 +1263,11 @@ class Graphormer3D(nn.Module):
         edge_features = gbf_feature.masked_fill(
             padding_mask.unsqueeze(1).unsqueeze(-1), 0.0
         )
-
+        
         graph_node_feature = (
             self.atom_encoder(atoms)
             + self.edge_proj(edge_features.sum(dim=-2))
+            + self.pos_embedding(pos)
         )
 
         # ===== MAIN MODEL =====
@@ -1173,7 +1309,7 @@ class VNLinear(nn.Module):
         super(VNLinear, self).__init__()
         self.map_to_feat = nn.Linear(in_channels, out_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1204,7 +1340,7 @@ class VNSoftplus(nn.Module):
             self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
         self.negative_slope = negative_slope
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1227,7 +1363,7 @@ class VNLeakyReLU(nn.Module):
             self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
         self.negative_slope = negative_slope
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1253,7 +1389,7 @@ class VNLinearLeakyReLU(nn.Module):
         else:
             self.map_to_dir = nn.Linear(in_channels, out_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1286,7 +1422,7 @@ class VNLinearAndLeakyReLU(nn.Module):
         if use_batchnorm != 'none':
             self.batchnorm = VNBatchNorm(out_channels, dim=dim, mode=use_batchnorm)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1337,7 +1473,7 @@ class VNMaxPool(nn.Module):
         super(VNMaxPool, self).__init__()
         self.map_to_dir = nn.Linear(in_channels, in_channels, bias=False)
     
-    def forward(self, x):
+    def forward(self, x, **kwargs):
         '''
         x: point features of shape [B, N_feat, 3, N_samples, ...]
         '''
@@ -1494,3 +1630,80 @@ def graphormer_base_architecture(args):
     args.eng_loss_weight = getattr(args, "eng_loss_weight", 1)
     args.num_kernel = getattr(args, "num_kernel", 32)
     args.num_outputs= getattr(args, "num_outputs", 19)
+
+
+# Step 2: Define a simple neural network
+class SimpleCNN(nn.Module):
+    # can also use for direct prediction
+    def __init__(self, num_classes=10): #, augment=False):
+        super(SimpleCNN, self).__init__()
+        self.conv_net = nn.Sequential(
+            nn.Conv2d(1, 32, kernel_size=3, padding=1),  # 28x28 → 28x28
+            nn.ReLU(),
+            nn.MaxPool2d(2),                             # 28x28 → 14x14
+
+            nn.Conv2d(32, 64, kernel_size=3, padding=1), # 14x14 → 14x14
+            nn.ReLU(),
+            nn.MaxPool2d(2)                              # 14x14 → 7x7
+        )
+        self.fc = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(64 * 7 * 7, 128),
+            nn.ReLU(),
+            nn.Linear(128, 10)
+        )
+        # self.augment = augment
+        # self.rotations = [0, 90, 180, 270]
+
+    def forward(self, x, **kwargs):
+        # if self.augment:
+        #   x = transforms.functional.rotate(x, random.choice(self.rotations))
+        x = self.conv_net(x)
+        x = self.fc(x)
+        return x
+    
+def rotate_batch(x, k):
+    return torch.rot90(x, k=k, dims=[2, 3])
+
+class BaseCNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Sequential(
+            nn.Conv2d(1, 32, 3, padding=1), nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1))
+        )
+        self.fc = nn.Linear(64, 4)
+
+    def forward(self, x):
+        x = self.conv(x)
+        x = x.view(x.size(0), -1)
+        return self.fc(x)
+
+class RotationEquivariantClassifier(nn.Module):
+    def __init__(self, softmax_temp=1, **kwargs):
+        super().__init__()
+        self.shared_cnn = BaseCNN()
+        self.softmax_temp = softmax_temp
+
+    def forward(self, x, **kwargs):
+        B = x.size(0)
+        rotated_inputs = torch.cat(
+            [rotate_batch(x, k) for k in range(4)],
+            dim=0
+        )  # shape: (4B, 1, 28, 28)
+        logits = self.shared_cnn(rotated_inputs)  # shape: (4B, 4)
+        logits = logits.view(4, B, 4).transpose(0, 1)  # shape: (B, 4, 4)
+
+        #return logits  # shape: (B, 4 rotations, 4 classes)
+        avg_logits = logits.mean(dim=1)
+
+        avg_logits = torch.softmax(avg_logits / self.softmax_temp, dim=-1)
+        
+        return avg_logits
+
+        # not differentiable
+        #pred_classes = torch.argmax(logits.mean(dim=1), dim=-1)   # (B,) predicted class index
+
+        # return pred_classes
