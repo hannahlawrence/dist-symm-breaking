@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 from datetime import datetime
 import copy
 import random
+import math
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
@@ -250,6 +251,19 @@ def canonicalize_swiss_roll(data, idx, method=None):
     else:
         raise ValueError(f"Unknown method: {method}")
     return data
+
+
+def init_weights(module):
+    if isinstance(module, nn.Linear):
+        # Example: Kaiming Uniform initialization (non-zero by default)
+        nn.init.kaiming_uniform_(module.weight, a=math.sqrt(5))
+        if module.bias is not None:
+            fan_in, _ = nn.init._calculate_fan_in_and_fan_out(module.weight)
+            bound = 1 / math.sqrt(fan_in)
+            nn.init.uniform_(module.bias, -bound, bound)
+
+
+
 
 def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
     # the problem is that this function is not using the dataloader, which is unfortunately what it should do

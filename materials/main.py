@@ -26,7 +26,7 @@ import torch_geometric.transforms as T
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaPairDetectionDataset,MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -279,9 +279,18 @@ def get_dataset(cfg, dataset_dir):
     else:
         dataset = processed_dataset # also used for task_dependent but not binary (predict y(x) from c(x))
 
-    if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and dataset_cfg.task_dependent_args.binary_detection):
+    if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and (dataset_cfg.task_dependent_args.binary_detection or ('modelnet' in dset_name))):
         criterion = nn.CrossEntropyLoss()
         aux_criteria = {'accuracy': utils.classification_loss}
+        if dset_task == 'task_dependent' and ('modelnet' in dset_name):
+            aux_criteria = {
+    'accuracy': (lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0)),
+    **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
+        100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
+        if (targets == label).sum().item() > 0 else 0.0)
+       for label in range(dataset_cfg.num_classes)}
+}  
+        # TODO: add per_class acc for binary detection
     else:
         criterion = nn.MSELoss()
         if 'qm9' in dset_name:
@@ -391,8 +400,8 @@ def get_model(model_cfg):
     model_class = getattr(models, model_cfg.name)
     model = model_class(**model_cfg.model_args)
 
-    if "E3" in model_cfg.name:
-        model = torch.compile(model,fullgraph=True,dynamic=True)
+    # if "E3" in model_cfg.name:
+    #     model = torch.compile(model,fullgraph=True,dynamic=True)
     return model.to(device)
 
 def get_canon_model(cfg):
@@ -401,6 +410,8 @@ def get_canon_model(cfg):
     # can be a fixed function
 
     model = get_model(cfg.dataset.task_dependent_args.c_args)
+    if cfg.dataset.task_dependent_args.c_args.init_nz:
+        model.apply(utils.init_weights)
     return model
 
 

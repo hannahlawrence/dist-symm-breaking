@@ -10,7 +10,8 @@ mol_name: "40"
 num_sample_points: 1024 # sample points for each point cloud
 max_nodes: 1024  
 num_node_features: 3
-classes: 1
+using_edges: False # Turn True for graph-based models
+classes: -1
 detection_args:
   transformed_class_balance: 0.5
 augment_args:

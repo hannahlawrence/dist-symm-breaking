@@ -18,8 +18,10 @@ import copy
 import random
 import os
 import torch_geometric
+import e3tools
 import matplotlib.pyplot as plt
 from torch_geometric.transforms import SamplePoints
+from torch_geometric.nn import knn_graph
 
 
 
@@ -129,12 +131,11 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
         return self.data_list[idx]
 
 class ModelNetDataset(Dataset):
-    def __init__(self, root, name='10', transform=None, classes=None):
+    def __init__(self, root, name='40', transform=None, classes=-1):
         self.root = root
         self.name = name
         self.transform = transform
         self.classes = classes
-        
         self.base_dataset = ModelNet(root=root, name=name, transform=transform)
         
         if classes != -1:
@@ -144,7 +145,7 @@ class ModelNetDataset(Dataset):
             self.data = self.base_dataset[indices]
         else:
             self.data = self.base_dataset
-            
+     
     def __len__(self):
         return len(self.data)
         
@@ -270,8 +271,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
     Parameters:
         base_dataset (torch.utils.data.Dataset): the base dataset to be transformed. already includes the labels!
 
-        label_operator (function): a function that returns the label for a given datapoint. in a simple (x,y) dataset, this might just take as input (x,y) and return y. for qm9, this is more complicated: extract y, and standardize the values. if None, no labels are made!
-
         mismatched_pair_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform. defaults to 0.5
 
     """
@@ -296,8 +295,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
 
         self.permutation_of_inds = np.random.permutation(dataset_size)
 
-        #self.label_operator = label_operator
-
     def __len__(self):
         return len(self.base_dataset)
 
@@ -309,7 +306,6 @@ class MetaPairDetectionDataset(torch.utils.data.Dataset):
             # 1: compute permutation
             label_ind = self.permutation_of_inds[idx]
             y = self.base_dataset[label_ind][1]
-            #_, y = self.label_operator(self.base_dataset[label_ind])
             label = 1
         else:
             # just get label, and return (data, label), class [0 or 1]

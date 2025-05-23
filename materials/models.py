@@ -21,6 +21,7 @@ import e3tools
 import e3tools.nn
 from typing import Callable, Tuple
 from torch import Tensor
+from torch_geometric.nn import knn_graph
 
 torch._C._jit_set_profiling_mode(False)
 torch._C._jit_set_profiling_executor(False)
@@ -688,6 +689,133 @@ class E3ConvNet(nn.Module):
             return global_attr
     
 
+class E3ConvNetforModelNet(nn.Module):
+    """A simple E(3)-equivariant convolutional neural network, similar to NequIP."""
+
+    def __init__(
+        self,
+        irreps_out: Union[str, e3nn.o3.Irreps],
+        irreps_hidden: Union[str, e3nn.o3.Irreps],
+        irreps_sh: Union[str, e3nn.o3.Irreps],
+        num_layers: int,
+        edge_attr_dim: int,
+        atom_type_embedding_dim: int,
+        num_atom_types: int,
+        max_radius: float,
+        **kwargs
+    ):
+        super().__init__()
+
+        self.irreps_out = o3.Irreps(irreps_out)
+        self.irreps_hidden = o3.Irreps(irreps_hidden)
+        self.irreps_sh = o3.Irreps(irreps_sh)
+        self.num_layers = num_layers
+        self.edge_attr_dim = edge_attr_dim
+        self.max_radius = max_radius
+        self.for_canon = kwargs.get('for_canon', False)
+
+        self.sh = o3.SphericalHarmonics(
+            irreps_out=self.irreps_sh, normalize=True, normalization="component"
+        )
+        self.radial_edge_attr_dim = self.edge_attr_dim
+        #self.bonded_edge_attr_dim, self.radial_edge_attr_dim = (
+        #    self.edge_attr_dim // 2,
+        #    (self.edge_attr_dim + 1) // 2,
+        #)
+        #self.embed_bondedness = nn.Embedding(2, self.bonded_edge_attr_dim)
+
+        self.atom_embedder = nn.Embedding(
+            num_embeddings=num_atom_types,
+            embedding_dim=atom_type_embedding_dim,
+        )
+        self.initial_linear = o3.Linear(
+            f"{atom_type_embedding_dim}x0e", self.irreps_hidden
+        )
+
+        self.layers = nn.ModuleList()
+        for _ in range(num_layers):
+            self.layers.append(
+                e3tools.nn.ConvBlock(
+                    irreps_in=self.irreps_hidden,
+                    irreps_out=self.irreps_hidden,
+                    irreps_sh=self.irreps_sh,
+                    edge_attr_dim=self.edge_attr_dim,
+                )
+            )
+        self.output_head = e3tools.nn.EquivariantMLP(
+            irreps_in=self.irreps_hidden,
+            irreps_out=self.irreps_out,
+            irreps_hidden_list=[self.irreps_hidden],
+        )
+
+
+
+    def process_input(self, data):
+        data.edge_index = knn_graph(data.pos, k=16, batch=data.batch)
+        data.z = torch.ones(data.pos.shape[0], dtype=torch.long).to(data.pos.device).detach()
+        return data
+
+    def forward(
+        self,
+        data: Dict[str, torch.Tensor],
+        **kwargs
+    ) -> Dict[str, torch.Tensor]:
+        """Forward pass of the E3Conv model."""
+
+        data = self.process_input(data)
+
+        # Extract edge attributes.
+        pos = data["pos"]
+        edge_index = data["edge_index"]
+
+        # don't use bond_mask for now for simplicity
+        #bond_mask = data["bond_mask"]
+
+        src, dst = edge_index
+        edge_vec = pos[src] - pos[dst]
+        edge_sh = self.sh(edge_vec)
+
+        # Compute edge attributes.
+        #bonded_edge_attr = self.embed_bondedness(bond_mask)
+        radial_edge_attr = e3nn.math.soft_one_hot_linspace(
+            edge_vec.norm(dim=1),
+            0.0,
+            self.max_radius,
+            self.radial_edge_attr_dim,
+            basis="gaussian",
+            cutoff=True,
+        )
+        edge_attr = radial_edge_attr #torch.cat((bonded_edge_attr, radial_edge_attr), dim=-1)
+
+        # Compute node attributes.
+        node_attr = self.atom_embedder(data["z"])
+        node_attr = self.initial_linear(node_attr)
+        # Perform message passing.
+        for layer in self.layers:
+            node_attr = layer(node_attr, edge_index, edge_attr, edge_sh)
+
+        # Pool over nodes.
+        global_attr = e3tools.scatter(
+            node_attr,
+            index=data["batch"],
+            dim=0,
+            dim_size=data.num_graphs,
+        )
+
+        global_attr = self.output_head(global_attr)
+
+        if self.for_canon:
+            gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
+            # reshape?
+            return gs_out
+        else:
+            return global_attr
+
+
+
+
+
+
 class NN_swiss_roll(nn.Module):
     def __init__(self, in_dim=3, hidden_dim=128, output_dim=2):
         super(NN_swiss_roll, self).__init__()
@@ -1227,6 +1355,7 @@ def mean_pool(x, dim=-1, keepdim=False):
 
 
 def knn(x, k, mask=None):
+
     inner = -2 * torch.matmul(x.transpose(2, 1), x)
     xx = torch.sum(x ** 2, dim=1, keepdim=True)
     pairwise_distance = -xx - inner - xx.transpose(2, 1)  # [B, N, N]
@@ -1240,14 +1369,13 @@ def knn(x, k, mask=None):
         self_mask = torch.eye(mask.size(1)).unsqueeze(0).to(x.device)  # [1, N, N]
         self_mask = self_mask * (~mask).float().unsqueeze(1)  # [B, N, N]
         pairwise_distance = pairwise_distance * (1 - self_mask) + self_mask * 0
-
     idx = pairwise_distance.topk(k=k, dim=-1)[1]  # (batch_size, num_points, k)
     return idx
 
 
 def get_graph_feature_cross(x, k=20, idx=None, mask=None):
     batch_size = x.size(0)
-    num_points = x.size(3)
+    num_points = x.size(2)
     x = x.view(batch_size, -1, num_points)
     if idx is None:
         idx = knn(x, k=k, mask=mask)  
@@ -1295,7 +1423,6 @@ class VNSmall(nn.Module):
         # self.conv = VNLinear(3, 12 // 3)
 
     def forward(self, point_cloud, labels=None, mask=None):
-        point_cloud = point_cloud.unsqueeze(1)
         # print(point_cloud.shape)
         feat = get_graph_feature_cross(point_cloud, k=self.n_knn, mask=mask)  
         # can change multiple layers here:
@@ -1314,28 +1441,40 @@ class VNSmall(nn.Module):
 
 
 class PointcloudCanonFunction(nn.Module):
-    def __init__(self, n_knn=5, hidden_dim=64, pooling="max"):
+    def __init__(self, n_knn=5, hidden_dim=64, pooling="max", **kwargs):
         super().__init__()
+        self.for_canon = kwargs.get('for_canon', False)
         self.model = VNSmall(n_knn, hidden_dim, pooling)
-
     def forward(self, points, mask=None):
-        vectors = self.model(points, mask)
+        pos_feats, mask = preprocess(points, dataset_type='modelnet', max_nodes=1024) # [batch_size, num_sample_points, 3]
+        pos_feats = pos_feats.transpose(2, 1)
+        vectors = self.model(pos_feats, None)
         rotation_vectors = vectors[:, :3]
 
         rotation_matrix = self.gram_schmidt(rotation_vectors)
-        canonical_point_cloud = torch.bmm(points.transpose(1, 2), rotation_matrix.transpose(1, 2))
+        canonical_point_cloud = torch.bmm(pos_feats.transpose(1, 2), rotation_matrix.transpose(1, 2))
         canonical_point_cloud = canonical_point_cloud.transpose(1, 2)
-        return rotation_matrix, canonical_point_cloud
+        if self.for_canon:
+            return rotation_matrix
+        else:
+            return rotation_matrix, canonical_point_cloud
 
     def gram_schmidt(self, vectors):
         v1 = vectors[:, 0]
         v1 = v1 / torch.norm(v1, dim=1, keepdim=True)
         v2 = (vectors[:, 1] - torch.sum(vectors[:, 1] * v1, dim=1, keepdim=True) * v1)
         v2 = v2 / torch.norm(v2, dim=1, keepdim=True)
-        v3 = (vectors[:, 2] - torch.sum(vectors[:, 2] * v1, dim=1, keepdim=True) * v1 - 
+        v3 =  (vectors[:, 2] - torch.sum(vectors[:, 2] * v1, dim=1, keepdim=True) * v1 - 
               torch.sum(vectors[:, 2] * v2, dim=1, keepdim=True) * v2)
-        v3 = v3 / torch.norm(v3, dim=1, keepdim=True)
-        return torch.stack([v1, v2, v3], dim=1)
+        v3 =  v3 / torch.norm(v3, dim=1, keepdim=True)
+        
+        R = torch.stack([v1, v2, v3], dim=1)
+        det = torch.det(R)
+        neg_det_mask = (det < 0).view(-1, 1, 1)
+        R_fixed = R.clone()
+        R_fixed[:, :, 2] = torch.where(neg_det_mask.squeeze(1), -R[:, :, 2], R[:, :, 2])
+        
+        return R_fixed
 
 
 
