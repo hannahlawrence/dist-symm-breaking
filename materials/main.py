@@ -250,7 +250,7 @@ def get_dataset(cfg, dataset_dir):
             base_dataset = QM9(root=dataset_dir)
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
     elif 'qm7' in dset_name:
-        base_dataset = QM7TensorDataset(file_dir=dataset_dir)
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir,canon=dataset_cfg.canon,canon_method=dataset_cfg.canon_method)
         means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
         # TODO do we need to standardize? not sure
     elif dset_name == 'md17':
@@ -285,7 +285,6 @@ def get_dataset(cfg, dataset_dir):
         absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
-
     if augment_args.do_augment:
         # can we have it do this either way??
         transform_list = []
