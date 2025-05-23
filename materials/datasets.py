@@ -73,9 +73,40 @@ class LocalQM9Dataset(QM9):
 # from torch_geometric.data import Data, Dataset
 #from torch_geometric.utils import subgraph
 class EfficientLocalQM9(torch_geometric.data.Dataset):
-    def __init__(self, root, transform=None, pre_transform=None):
+    def __init__(self, root, transform=None, pre_transform=None, specific_file='small2_processed_qm9.pt'):
         super().__init__(root, transform, pre_transform)
-        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+        print(f'loading from {specific_file}')
+        self.root = root
+        self.specific_file = specific_file
+        self.full_file_path = os.path.join(root, specific_file)
+        
+        if not os.path.exists(self.full_file_path):
+            self.generate_data()
+
+        self.data_list = torch.load(self.full_file_path, weights_only=False)
+
+    def generate_data(self):
+        dataset = QM9(root=os.path.join(os.path.dirname(self.root), 'qm9'))
+        dataset_len = len(dataset)
+        some_graphs = []
+        num_nodes_per_graph = 3
+        start = time.time()
+        for i, mol in enumerate(dataset):
+            if counter > 500000:
+                break
+            if i % 1000 == 0 and i>0:
+                elapsed = (time.time() - start) / 60.0
+                estimated_remaining = (elapsed / i) * (dataset_len - i)
+                print(f'{i} {elapsed} min cumulative.    estimated remaining {estimated_remaining} min, or {estimated_remaining/60.0} hours')
+            num_nodes = mol.pos.size(0)
+            for ig in range(num_nodes_per_graph):
+                node_idx = torch.randint(low=0, high=num_nodes, size=(1,))
+                sub_data = utils.get_neighborhood_data(mol, node_idx, idx_to_use=counter)
+                counter += 1
+                some_graphs.append(sub_data)
+
+        # Save the list of processed graphs
+        torch.save(some_graphs, self.full_file_path)
 
     def len(self):
         return len(self.data_list)
@@ -709,7 +740,8 @@ class SwissRollDataset(Dataset):
         save_name = os.path.join(root, f'swiss_roll-prob_{prob}-z_relate_to_xy_{z_relate_to_xy}-num_samples_{num_samples}-max_r_{max_r}.pt')
 
         # hack to make consistent (HL)
-        if self.z_relate_to_zy:
+        if self.z_relate_to_xy:
+            print('z relates to xy??')
             self.prob = 1 - self.prob
 
         if os.path.exists(save_name) and not regen:
@@ -751,6 +783,8 @@ class SwissRollDataset(Dataset):
         label_1 = torch.ones(data_1.shape[0]) * 0
         data_2 = torch.tensor(data_2)
         label_2 = torch.ones(data_2.shape[0]) * 1
+
+        breakpoint()
 
         
         if plot:

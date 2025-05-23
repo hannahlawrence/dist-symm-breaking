@@ -362,6 +362,18 @@ class TransformerModel(nn.Module):
 
         return pooled  # shape: [batch_size, hidden_dim]
 
+class TransformerforRotModel(nn.Module):
+    def __init__(self, make_rotation=False, **kwargs): #num_node_features, hidden_dim, num_heads, num_layers, output_dim, num_inputs_without_pos = 1, max_nodes=29,use_all_encoding =False):
+        super().__init__()
+        self.transformer = TransformerModel(**kwargs)
+        self.make_rotation = make_rotation
+
+    def forward(self, data, **kwargs):
+        rots = self.transformer(data, **kwargs) # batch x 9
+        if self.make_rotation:
+            rots = safe_gram_schmidt_to_rotation_matrix(rots[:, 0:6], eps=1e-6)
+        return rots.reshape(rots.shape[0], -1)
+
 
 class TransformerForMD17Rotation(torch.nn.Module):
     def __init__(self, num_node_features, hidden_dim, num_heads, num_layers, output_dim, max_nodes):
@@ -1459,9 +1471,10 @@ class BaseCNN(nn.Module):
         return self.fc(x)
 
 class RotationEquivariantClassifier(nn.Module):
-    def __init__(self, **kwargs):
+    def __init__(self, softmax_temp=1, **kwargs):
         super().__init__()
         self.shared_cnn = BaseCNN()
+        self.softmax_temp = softmax_temp
 
     def forward(self, x, **kwargs):
         B = x.size(0)
@@ -1474,6 +1487,8 @@ class RotationEquivariantClassifier(nn.Module):
 
         #return logits  # shape: (B, 4 rotations, 4 classes)
         avg_logits = logits.mean(dim=1)
+
+        avg_logits = torch.softmax(avg_logits / self.softmax_temp, dim=-1)
         
         return avg_logits
 
