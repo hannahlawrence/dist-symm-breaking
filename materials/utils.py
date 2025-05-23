@@ -708,16 +708,104 @@ def unnormalize_outputs(arr, means, stds):
     # means is 1 x d, stds is 1 x d
     return (arr * stds) + means
 
-def qm9_regression_mae(outputs, targets, means, stds,unnorm=True):
-    if unnorm == True:
+def qm9_regression_mae(outputs, targets, means, stds, normalize=True):
+    if not normalize:
+        unnorm_outputs = outputs
+        unnorm_targets = targets
+    else:
         means = means.to(outputs.device)
         stds = stds.to(outputs.device)
         unnorm_outputs = unnormalize_outputs(outputs, means, stds)
         unnorm_targets = unnormalize_outputs(targets, means, stds)
-        mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
-    else:
-        mae_per_batch = torch.abs(outputs - targets)
+    
+    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
+
+def is_rotation_matrix(R: torch.Tensor, atol=1e-5) -> bool:
+    """
+    Checks if a 3x3 matrix is a valid rotation matrix.
+    Args:
+        R: Tensor of shape (3, 3)
+        atol: Absolute tolerance for floating point comparison
+    Returns:
+        True if R is a rotation matrix, False otherwise
+    """
+    if R.shape != (3, 3):
+        return False
+    should_be_identity = R.T @ R
+    I = torch.eye(3, dtype=R.dtype, device=R.device)
+    is_orthogonal = torch.allclose(should_be_identity, I, atol=atol)
+    has_det_one = torch.allclose(torch.det(R), torch.tensor(1.0, dtype=R.dtype, device=R.device), atol=atol)
+    return is_orthogonal and has_det_one
+
+def batch_is_rotation_matrix(R_batch: torch.Tensor, atol=1e-5) -> torch.Tensor:
+    """
+    Checks if each matrix in a batch is a valid rotation matrix.
+    Args:
+        R_batch: Tensor of shape (batch_size, 3, 3)
+        atol: Absolute tolerance for floating point comparison
+    Returns:
+        Boolean tensor of shape (batch_size,) where each element is True if the corresponding matrix is a rotation matrix
+    """
+    batch_size = R_batch.shape[0]
+    I = torch.eye(3, dtype=R_batch.dtype, device=R_batch.device)
+    is_orthogonal = torch.allclose(R_batch @ R_batch.transpose(1, 2), I[None, :, :], atol=atol)
+    dets = torch.det(R_batch)
+    has_det_one = torch.allclose(dets, torch.ones_like(dets), atol=atol)
+    return is_orthogonal and has_det_one  # returns bool not tensor
+
+# If you want to return per-matrix bool tensor, instead do:
+def batch_is_rotation_matrix_elementwise(R_batch: torch.Tensor, atol=1e-5) -> torch.Tensor:
+    """
+    Elementwise check: returns a boolean tensor indicating which matrices are valid rotation matrices.
+    """
+    I = torch.eye(3, dtype=R_batch.dtype, device=R_batch.device).expand(R_batch.shape[0], -1, -1)
+    orthogonality_check = torch.allclose(R_batch @ R_batch.transpose(1, 2), I, atol=atol)
+    det_check = torch.isclose(torch.det(R_batch), torch.tensor(1.0, dtype=R_batch.dtype, device=R_batch.device), atol=atol)
+    return orthogonality_check & det_check
+
+def average_rotation_angle(rot1: torch.Tensor, rot2: torch.Tensor, to_float=True) -> torch.Tensor:
+    """
+    Computes the average rotation angle (in radians) between corresponding rotation matrices.
+    
+    Args:
+        rot1: Tensor of shape (B, 3, 3)
+        rot2: Tensor of shape (B, 3, 3)
+    
+    Returns:
+        Scalar tensor: average angle in radians
+    """
+    assert rot1.shape == rot2.shape and rot1.shape[1:] == (3, 3), "Inputs must be B x 3 x 3 rotation matrices"
+    
+    R_rel = torch.matmul(rot1.transpose(1, 2), rot2)  # shape: (B, 3, 3)
+    trace = R_rel[:, 0, 0] + R_rel[:, 1, 1] + R_rel[:, 2, 2]  # shape: (B,)
+    cos_theta = (trace - 1) / 2
+    cos_theta = torch.clamp(cos_theta, -1.0, 1.0)
+    angles = torch.acos(cos_theta)  # shape: (B,)
+    degree_angles = angles * 180 /(2 * torch.pi)
+
+    mn = degree_angles.mean()
+    if to_float:
+        return float(mn.data)
+    else:
+        return mn
+
+def rotation_error(outputs, targets, check_rot=False, to_float=True):
+    # outputs and targets are each assumed to be batch x 9
+    # have been output by gram-schmidt process
+    batch, d = outputs.shape
+    if d != 9:
+        print('Error: outputs is shape', outputs.shape, 'but was expecting batch x 9')
+    rot1 = outputs.reshape(batch, 3, 3)
+    rot2 = targets.reshape(batch, 3, 3)
+
+    # make sure they are rotation matrices
+    if check_rot:
+        print('outputs are rotations?', batch_is_rotation_matrix(rot1))
+        print('targets are rotations?', batch_is_rotation_matrix(rot2))
+    
+    return average_rotation_angle(rot1, rot2, to_float=to_float)
+
 
 def check_equivariance(train_loader, model):
 
@@ -1017,6 +1105,15 @@ def get_oc20_means_stds(oc20dataset):
     stds = oc20dataset.energy.std(dim=0, keepdim=True)
     return means, stds
 
+def get_label_g_from_gx(data, transform_return_g_operator):
+    # does NOT support memoization, only randomized transforms, because idx isn't passed in to the label operator
+    transformed_data, g = transform_return_g_operator(data, -1)
+
+    dev = data.pos.device
+    rotation_matrix_vectorized_torch = torch.tensor(g.as_matrix(), dtype=torch.float32, device=dev).reshape(-1)
+
+    return transformed_data, rotation_matrix_vectorized_torch # may want to change this
+
 def get_label_from_qm9_element(data, means, stds, target = "All"): # 4:16
     # adding predicting a particular target or not
     if target == "All":
@@ -1067,18 +1164,14 @@ def memoized_rotation(data, idx, fixed_quaternions):
     new_data = rotate_molecule(data, fixed_quaternions[idx % qlen])
     return new_data
 
-def memoized_rotation_qm7(data, idx, fixed_quaternions):
-    qlen = len(fixed_quaternions)
-    if idx > qlen:
-        idx = random.randint(0, qlen - 1)
-    new_data = rotate_qm7_quantities(data, fixed_quaternions[idx % qlen])
-    return new_data
-
-def randomized_rotation(data, idx, fixed_quaternions):
+def randomized_rotation(data, idx, fixed_quaternions, return_g=False):
     total = len(fixed_quaternions)
     id_use = int(torch.randint(total, (1,)))
     new_data = rotate_molecule(data, fixed_quaternions[id_use])
-    return new_data
+    if return_g:
+        return new_data, R.from_quat(fixed_quaternions[id_use])
+    else:
+        return new_data
 
 def randomized_rotation_qm7(data, idx, fixed_quaternions):
     total = len(fixed_quaternions)
@@ -1159,10 +1252,8 @@ def qm9_species_to_atomic_numbers(z):
 
 def visualize_qm9_atomic_data(data, savename=None):
     from openbabel import pybel
-    from rdkit import Chem
-    from rdkit.Chem import rdMolDescriptors
-    import py3Dmol
-
+    # Prepare the XYZ string exactly as before
+    # note the QM9 atomic dataset has species instead of the raw atomic numbers
     atom_numbers = qm9_species_to_atomic_numbers(data.z)
     xyz_lines = [f"{len(data.z)}\n\n"]
     for z_val, coord in zip(atom_numbers, data.pos):
@@ -1282,6 +1373,84 @@ def extract_neighborhood_graphs(data, k=5):
         graphs.append(sub_data)
 
     return graphs
+
+
+def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbose=False):    
+    
+    # Extract the local subgraph
+    mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
+    neighbor_nodes = data.edge_index[:, mask].unique()
+    neighbor_nodes_bool = torch.zeros(data.pos.shape[0]).bool()
+    neighbor_nodes_bool[neighbor_nodes] = True
+    
+    # Get the subgraph of neighbors
+    sub_edge_index, node_map = subgraph(neighbor_nodes, data.edge_index, relabel_nodes=True)
+    
+    # -----------------------------
+    # Step 2: Extract Node and Edge Features
+    # -----------------------------
+    # Subselect node features
+    #sub_x = data.x[neighbor_nodes]  # Keep only the relevant nodes' features
+    
+    # Subselect edge features based on the new subgraph
+    edge_mask = mask.nonzero().squeeze()  # Indices of edges in the original graph
+    #sub_edge_attr = data.edge_attr[edge_mask] if data.edge_attr is not None else None
+    
+    # -----------------------------
+    # Step 3: Create New Data Object
+    # -----------------------------
+    # sub_data = copy.deepcopy(data)
+    # sub_data.x = sub_x
+    # sub_data.edge_index = sub_edge_index
+    # sub_data.edge_attr = sub_edge_attr
+    # sub_data.pos = data.pos[neighbor_nodes, :]
+    # sub_data.z = data.z[neighbor_nodes]
+
+    if idx_to_use == None:
+        idx_to_use = data.idx 
+    else:
+        idx_to_use = idx_to_use
+    sub_data = torch_geometric.data.Data(
+        #x=sub_x, 
+        edge_index=sub_edge_index, 
+        #edge_attr=sub_edge_attr,
+        pos=data.pos[neighbor_nodes, :],
+        z=data.z[neighbor_nodes],
+        #smiles=data.smiles,
+        #name=data.name,
+        idx=idx_to_use,
+        y=data.y  # Keep the same target label
+    )
+
+    # Data(x=sub_x, edge_index=sub_edge_index, edge_attr=sub_edge_attr, pos=, z=, y=data.y)
+    
+    if verbose:
+        print("Neighbors:", neighbor_nodes.tolist())
+        print("Subgraph Edges:\n", sub_edge_index)
+
+    return sub_data
+
+def extract_neighborhood_graphs(data, k=5):
+    """Extracts local neighborhood graphs from a molecule graph."""
+    graphs = []
+    num_nodes = data.x.size(0)
+
+    for node_idx in range(num_nodes):
+        # Find the k-hop subgraph for the given node
+        edge_index, _, mask = torch_geometric.utils.subgraph(subset=[node_idx], edge_index=data.edge_index, relabel_nodes=True, return_edge_mask=True)
+
+        print('edge_index', edge_index.shape, 'mask', mask.shape)
+        
+        # Create a new data object for the subgraph
+        sub_data = torch_geometric.data.Data(
+            x=data.x[mask], 
+            edge_index=edge_index, 
+            y=data.y  # Keep the same target label
+        )
+        graphs.append(sub_data)
+
+    return graphs
+
 
 def remove_uncharacterized_molecules(
     root_dir: str,

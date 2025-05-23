@@ -60,8 +60,24 @@ Note that the train- and test-time augmentations can be toggled on or off, as sh
 
 ```python main.py --config-name=swiss_roll_task_direct ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
 
-## Toy Circle Dataset
-To fill in
+## MNIST 
+
+### Ordinary prediction task (classification)
+As before, one can turn augmentation on/off in the same way. 
+```python main.py --config-name=mnist_classification ++save_dir=ignore```
+
+
+### Task-Independent Detection Metric
+
+```python main.py --config-name=mnist_detection  ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Detection Metric
+
+```python main.py --config-name=mnist_task_detection ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Dependent Prediction Metric
+
+```python main.py --config-name=mnist_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
 
 ## QM9
 
@@ -98,6 +114,14 @@ Note for e3convnet, there is a separate config in the model folder you must use 
 ```python main.py --config-name=qm7_task_detection```
 
 ## Local QM9 - to do
+
+### Task-Independent Detection Metric
+
+```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Independent Canonicalization Metric: Predict g from gx
+
+```python main.py --config-name=local_qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
 ## MD17 - to do
 

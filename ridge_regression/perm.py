@@ -1,13 +1,15 @@
 import numpy as np
+import scipy.linalg
 import math
 import seaborn as sns, matplotlib.pyplot as plt
 from tqdm import trange, tqdm
 from itertools import permutations
 
-# Projector object for permutation group. The vec(x) method projects vectos,
-# and the mat(M) method projects matrices as linear maps (to be equivariant).
+from multi_perm import SubPermProj
+
+# Projector object for permutation group
 class PermProj:
-    def __init__(self, d):
+    def __init__(self, d, d_0):
         self.d = d
         self.P = 1/d * np.ones((d,d))
 
@@ -20,57 +22,174 @@ class PermProj:
         s = M.sum() - t
         return t/d*np.eye(d) + s/(d*(d-1))*(np.ones((d,d)) - np.eye(d))
 
+    def inv_non_inv_bases(self):
+        d = self.d
+        V_inv = np.ones((d,1)) / np.sqrt(d)
+
+        # Start with n-1 vectors of the form e_i - e_{i+1}
+        basis_candidates = np.zeros((d, d - 1))
+        for i in range(d - 1):
+            basis_candidates[i, i] = 1
+            basis_candidates[i + 1, i] = -1
+        # Orthonormalize the basis
+        V_non = scipy.linalg.orth(basis_candidates)
+
+        return V_inv, V_non
+
+    def two_d_element(self):
+        return np.array([[0,1],[1,0]])
+
+# Projector for reflections across the first axis
+class FlipProj:
+    def __init__(self, d, d_0):
+        self.d = d
+        self.P = np.zeros((d,d)); self.P[0,0] = 1
+
+    def vec(self, x):
+        return self.P @ x
+
+    def mat(self, M):
+        M_new = np.copy(M)
+        M_new[0, 1:] = 0
+        M_new[1:, 0] = 0
+        return M_new
+
+    def inv_non_inv_bases(self):
+        d = self.d
+        V = np.eye(d)
+        return V[:,[0]], V[:,1:]
+
+    def two_d_element(self):
+        return np.array([[1,0],[0,-1]])
+
+# Constructs the parameters for a single experiment
+class Params:
+
+    def __init__(self, Proj, n, d, d_0, covar, sigma, lamb):
+        self.Proj = Proj(d, d_0)    # invariance/equivariance projector
+        self.n = n                  # number of samples
+        self.d = d                  # dimension
+        self.Sigma = None           # covariance
+        self.sigma = sigma          # noise variance
+        self.lamb = lamb            # ridge parameter
+
+        V_inv, V_non = self.Proj.inv_non_inv_bases() 
+        V = np.hstack((V_inv, V_non))
+        d_inv = V_inv.shape[1]
+        d_non = V_non.shape[1]
+        assert(d_non == d - d_inv)
+
+        self.theta = V_inv.mean(axis=-1)
+        self.theta = self.theta / np.sqrt(self.theta @ self.theta)
+
+        if covar['type'] == "identity":
+            self.Sigma = np.eye(d)
+        elif covar['type'] == "simple_coupling":
+            d_c = covar['d_c']
+            assert(d_c <= min(d_inv, d_non))
+            U_coupling = (V_inv[:,:d_c] + V_non[:,:d_c]) / np.sqrt(2)
+            U_white = np.linalg.svd(U_coupling)[0][:, d_c:]
+            self.Sigma = covar['s_coupling'] * U_coupling @ U_coupling.T + \
+                         covar['s_white'] * U_white @ U_white.T
+        elif covar['type'] == "coupling":
+            d_c = covar['d_c']
+            assert(d_c <= min(d_inv, d_non))
+            s_inv, s_non, s_c = covar['s_inv'], covar['s_non'], covar['s_c']
+            self.Sigma = s_inv * V_inv @ V_inv.T + s_non * V_non @ V_non.T + \
+                    s_c * (V_inv[:,:d_c] @ V_non[:,:d_c].T + V_non[:,:d_c] @ V_inv[:,:d_c].T)
+
+def plot_vector(v, label, color):
+    scale=1
+    plt.quiver(*np.zeros(2), *v, angles='xy', scale_units='xy', scale=1/scale, width=0.005, headwidth=3, headlength=3, headaxislength=3, color=color)
+    plt.plot([], [], color=color, label=label)
+
 # Return the X-conditional bias and variance terms in the decomposition of
 # excess risk, for a single random sample of data X and noise epsilon.
-def single_trial(n, d, a, b, sigma, lamb, augment=False, P=None, verbose=False):
-    theta = np.ones(d)
-    v_inv = np.ones(d)
-    v_non = np.zeros(d); v_non[0] = 1; #v_non[1] = -1
-    Sigma = a * np.outer(v_inv, v_inv) + b * np.outer(v_non, v_non)
+def single_trial(params, project=False, augment=False, verbose=False):
+    n = params.n
+    d = params.d
+    theta = params.theta
+    Sigma = params.Sigma
+    sigma = params.sigma
+    lamb = params.lamb
+    P = params.Proj
+
+    if lamb==0 and d>n:
+        inv_func = np.linalg.pinv
+    else:
+        inv_func = np.linalg.inv
+
+    # Simulate data
     X = np.random.multivariate_normal(np.zeros(d), Sigma, size=n)
     eps = np.random.normal(0, sigma, size=n)
     Y = X @ theta + eps
 
+    # Estimated correlations and theta, with or without augmentations
     Sigma_x_hat = X.T @ X / n
     Sigma_yx_hat = X.T @ Y / n
     if augment:
         Sigma_x_hat = P.mat(Sigma_x_hat)
         Sigma_yx_hat = P.vec(Sigma_yx_hat)
-    A = np.linalg.inv(Sigma_x_hat + lamb*np.eye(d))
+    A = inv_func(Sigma_x_hat + lamb*np.eye(d))
     theta_hat = A @ Sigma_yx_hat
-   
+
+    # Invariant projection
+    if project:
+        theta_hat = P.vec(theta_hat)
+        Sigma = P.P @ Sigma @ P.P
+
     bias = lamb**2 * theta.T @ A @ Sigma @ A @ theta
-    var = sigma**2 / n * np.trace(Sigma_x_hat @ A @ A @ Sigma)
+    if augment:
+        var = sigma**2 / n * np.trace(P.P @ Sigma_x_hat @ P.P @ A @ A @ Sigma)
+    else:
+        var = sigma**2 / n * np.trace(Sigma_x_hat @ A @ A @ Sigma)
 
     if verbose:
-        #print(f"theta_hat = {theta_hat}")
-        #print(f"E[theta_hat | X] = {A @ Sigma_x_hat @ theta}")
+        if d==2:
+            Sigma_x_hat_aug = P.mat(Sigma_x_hat)
+            Sigma_yx_hat_aug = P.vec(Sigma_yx_hat)
+            A_aug = inv_func(Sigma_x_hat_aug + lamb*np.eye(d))
+            theta_hat_aug = A_aug @ Sigma_yx_hat_aug
+
+            print(f"theta = {theta}")
+            print(f"theta_hat = {theta_hat}")
+            print(f"theta_hat_aug = {theta_hat_aug}")
+            print(f"E[theta_hat | X] = {A @ Sigma_x_hat @ theta}")
+            print(f"E[theta_hat_aug | X] = {A_aug @ Sigma_x_hat_aug @ theta}")
         print(f"Var(theta_hat | X) = {sigma**2 / n * np.trace(Sigma_x_hat @ A @ A)}")
+        print(f"Var(theta_hat_aug | X) = {sigma**2 / n * np.trace(Sigma_x_hat_aug @ A_aug @ A_aug)}")
         print(f"Train risk = {np.mean((X @ theta - X @ theta_hat)**2)}")
         X_new = np.random.multivariate_normal(np.zeros(d), Sigma, size=10000)
         print(f"MC test risk | X = {np.mean((X_new @ theta - X_new @ theta_hat)**2)}")
         print(f"bias | X = {bias}")
         print(f"var | X = {var}")
-        sns.scatterplot(x=X[:,0], y=X[:,1], c=Y)
-        plt.show()
+        if d==2:
+            scatter = plt.scatter(X[:,0], X[:,1], c=Y)
+            g = P.two_d_element()
+            plt.scatter((X@g)[:,0], (X@g)[:,1], c=Y, alpha=0.2, label='aug data')
+            plot_vector(theta, r"$\theta$", "black")
+            plot_vector(theta_hat, r"$\hat{\theta}$", "blue")
+            plot_vector(theta_hat_aug, r"$\hat{\theta}_{aug}$", "orange")
+            plt.xlim(-1.1*np.abs(X).max(), 1.1*np.abs(X).max())
+            plt.ylim(-1.1*np.abs(X).max(), 1.1*np.abs(X).max())
+            cbar = plt.colorbar(scatter)
+            cbar.set_label(r"$y$")
+            plt.legend()
+            plt.show()
 
     return bias, var
 
-# Run num_trials experiments for the same setting, and return the mean and std
+# Run num_trials trials for the same setting, and return the mean and std
 # of excess risk, the bias term, and the variance term. (The latter two are
 # correlated for finite n, which is why we also report the stats for the sum.)
-def experiment(num_trials, n, d, a, b, sigma, lamb,
-        augment=False, P=None, verbose=False):
+def experiment(num_trials, params, project=False, augment=False, verbose=False):
+    if verbose:
+        single_trial(params, project=project, augment=augment, verbose=True)
     biases = np.zeros(num_trials)
     variances = np.zeros(num_trials)
-    if P is None:
-        P = PermProj(d)
-    if verbose:
-        single_trial(n, d, a, b, sigma, lamb, augment=augment, P=P, verbose=True)
     for t in trange(num_trials, leave=False):
-        b,v = single_trial(n, d, a, b, sigma, lamb, P=P, augment=augment)
-        biases[t] = b
-        variances[t] = v
+        biases[t], variances[t] = \
+            single_trial(params, project=project, augment=augment)
     risks = biases + variances
     if verbose:
         print(f"risk = {np.mean(risks)}\t± {np.std(risks)}")
@@ -81,66 +200,116 @@ def experiment(num_trials, n, d, a, b, sigma, lamb,
 # Perform experiments (see above) for each value of n from n_min to n_max,
 # and plot the results in 3 subplots (in the first axis of pyplot's subplots).
 # The dimension of the inputs/covariates is set as a function (d_func) of n.
-def sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
-        augment=False, P=None, label=None):
-    risks = np.zeros(n_max - n_min + 1)
-    risk_stds = np.zeros(n_max - n_min + 1)
-    biases = np.zeros(n_max - n_min + 1)
-    bias_stds = np.zeros(n_max - n_min + 1)
-    variances = np.zeros(n_max - n_min + 1)
-    var_stds = np.zeros(n_max - n_min + 1)
-    for delta_n in trange(n_max - n_min + 1, leave=True):
-        n = n_min + delta_n
-        d = d_func(n)
-        r, r_std, b, b_std, v, v_std = experiment(num_trials, n, d, a, b,
-                sigma, lamb, augment, P)
-        risks[delta_n] = r
-        risk_stds[delta_n] = r_std
-        biases[delta_n] = b
-        bias_stds[delta_n] = b_std
-        variances[delta_n] = v
-        var_stds[delta_n] = v_std
-    plt.subplot(131)
-    plt.errorbar(np.arange(n_min, n_max+1), risks, yerr=risk_stds,
-            alpha=0.9, label=label)
-    plt.subplot(132)
-    plt.errorbar(np.arange(n_min, n_max+1), biases, yerr=bias_stds,
-            alpha=0.9, label=label)
-    plt.subplot(133)
-    plt.errorbar(np.arange(n_min, n_max+1), variances, yerr=var_stds,
-            alpha=0.9, label=label)
+def sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
+        covar_func, sigma, lamb, project=False, augment=False):
+    results = {
+        'risk': {'mean': np.zeros(T), 'std': np.zeros(T)},
+        'bias': {'mean': np.zeros(T), 'std': np.zeros(T)},
+        'var':  {'mean': np.zeros(T), 'std': np.zeros(T)}
+    }
+    axis_values = np.zeros(T)
+    for t in trange(T, leave=True):
+        n = n_func(t)
+        d = d_func(t)
+        d_0 = d_0_func(t)
+        covar = covar_func(t)
+        axis_values[t] = axis_func(t)
+        params = Params(Proj, n, d, d_0, covar, sigma, lamb)
+        r, r_std, b, b_std, v, v_std = experiment(num_trials, params,
+                                                  project=project, augment=augment)
+        results['risk']['mean'][t] = r
+        results['risk']['std'][t] = r_std
+        results['bias']['mean'][t] = b
+        results['bias']['std'][t] = b_std
+        results['var']['mean'][t] = v
+        results['var']['std'][t] = v_std
+    return results, axis_values
 
-if __name__ == '__main__':
-    num_trials = 1000   # number of random X, epsilon trials per experiment
-    n_min = 4           # minimum number of samples in experiments
-    n_max = 100         # maximum ...
-    d_func = \
-        lambda n: 2*n   # dimension of inputs/covariates as a function of n
-    a = 0.001           # scaling of invariant component of covariance (all ones) 
-    b = 10              # scaling of non-invariant component (1, 0, ... 0)
-    sigma = 1           # noise scale
-    lamb = 0.01         # ridge/regularization parameter
+def plot_results(results, axis_values, label):
+
+    plt.subplot(131)
+    risks, risk_stds = results['risk']['mean'], results['risk']['std']
+    plt.plot(axis_values, risks, label=label)
+    plt.fill_between(axis_values, risks-risk_stds, risks+risk_stds, alpha=0.2)
+
+    plt.subplot(132)
+    biases, bias_stds = results['bias']['mean'], results['bias']['std']
+    plt.plot(axis_values, biases, label=label)
+    plt.fill_between(axis_values, biases-bias_stds, biases+bias_stds, alpha=0.2)
+
+    plt.subplot(133)
+    variances, var_stds = results['var']['mean'], results['var']['std']
+    plt.plot(axis_values, variances, label=label)
+    plt.fill_between(axis_values, variances-var_stds, variances+var_stds, alpha=0.2)
+
+def main():
+    test_run = False
+    Proj = SubPermProj  # choice of invariance
+    num_trials = 100    # number of random X, epsilon trials per experiment
+    T = 100             # number of parameter settings to sweep
+    # number of samples, dimension, and dimension of invariant subspace
+    N = 200
+    n_func = lambda t: N
+    d_func = lambda t: 5*N
+    d_0_func = lambda t: 2*N
+    # covariance: 'coupling' or 'identity', see Params for more.
+    covar_func = lambda t: (
+        {
+            'type': 'simple_coupling',
+            'd_c': int(N/2),
+            #'d_c': N,
+            #'s_inv': 1,
+            #'s_non': 10,
+            #'s_c': ((t+1)/100) * np.sqrt(10)
+            's_coupling': 1,
+            's_white': (t+1)/100
+        }
+    )
+    sigma = 0.5         # noise scale
+    lamb = 0.00000001   # ridge/regularization parameter
+    # variable on the x axis NOTE: make sure you check this is what you want to plot
+    axis_func = lambda t: (t+1)/100
+    axis_label = "$\sigma_w$"
+
+
+    if test_run:
+        n = 1000
+        d = 2
+        d_0 = 1
+        params = Params(Proj, n, d, d_0, covar, sigma, lamb)
+        print(params.Sigma)
+        single_trial(params, augment=False, verbose=True)
+        return
 
     plt.figure()
-    print("Vanilla Ridge")
-    #experiment(num_trials, n, d, a, b, sigma, lamb, augment=False, P=P)
-    sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
-            augment=False, label="vanilla")
-    print()
+    print("Vanilla")
+    vanilla_results, axis_values = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
+            covar_func, sigma, lamb, augment=False)
 
-    print("Augmented Ridge")
-    sweep_n(num_trials, n_min, n_max, d_func, a, b, sigma, lamb,
-            augment=True, label="augmented")
-    #experiment(num_trials, n, d, a, b, sigma, lamb, augment=True, P=P)
+    #print("Projected")
+    #proj_results, _ = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
+    #        covar_func, sigma, lamb, project=True, augment=False)
+
+    print("Augmented")
+    aug_results, _ = sweep(Proj, num_trials, T, n_func, d_func, d_0_func, axis_func,
+            covar_func, sigma, lamb, augment=True)
+
+    plot_results(vanilla_results, axis_values, label="vanilla")
+    #plot_results(proj_results, axis_values, label="projected")
+    plot_results(aug_results, axis_values, label="augmented")
 
     plt.subplot(131)
     plt.title("(Excess) risk")
-    plt.xlabel("n (samples)")
+    plt.xlabel(axis_label)
     plt.subplot(132)
     plt.title("Risk bias")
-    plt.xlabel("n (samples)")
+    plt.xlabel(axis_label)
     plt.subplot(133)
     plt.title("Risk variance")
-    plt.xlabel("n (samples)")
+    plt.xlabel(axis_label)
+
     plt.legend()
     plt.show()
+
+if __name__ == "__main__":
+    main()
