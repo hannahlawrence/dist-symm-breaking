@@ -75,14 +75,9 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 # check whether MetaPairAugmentedDataset comes up
                 if dataset_cfg.task_dependent_args.binary_detection:
                     cx, y = apply_canon_to_pair(canon_model, data)
-<<<<<<< HEAD
-
-       
-=======
                     #print('average norm of cx per batch', torch.linalg.norm(cx) / cx.shape[0])
                     # if ind == 0:
                     #     breakpoint()
->>>>>>> origin/main
                     data = smush_for_MLP([cx, y])
                 else:
                     # apply canon just to x
@@ -94,11 +89,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
             loss.backward()
             optimizer.step()
-<<<<<<< HEAD
-=======
             
             #print([torch.norm(p).data for p in list(canon_model.parameters())])
->>>>>>> origin/main
 
             running_loss += loss.item()
             with torch.no_grad():
@@ -148,20 +140,6 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         train_losses.append(epoch_train_loss)
 
         for ac_name, _ in aux_criteria.items():
-<<<<<<< HEAD
-            epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
-            # print('epoch_train_criteria', epoch_train_criteria)
-            train_aux_criteria[ac_name].append(epoch_train_criteria)
-            # print('train_aux_criteria', train_aux_criteria)
-            # print("shape of train_aux_criteria", len(train_aux_criteria[ac_name]))
-            val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
-            test_aux_criteria[ac_name].append(epoch_test_criteria[ac_name])
-
-            if use_wandb:
-                wandb.log({"epoch": epoch, f"train_{ac_name}": epoch_train_criteria})
-                wandb.log({"epoch": epoch, f"val_{ac_name}": epoch_val_criteria[ac_name]})
-                wandb.log({"epoch": epoch, f"test_{ac_name}": epoch_test_criteria[ac_name]})
-=======
             #epoch_train_criteria = running_aux_criteria[ac_name] / num_train_batch
             train_aux_criteria[ac_name].append(epoch_train_criteria[ac_name])
             val_aux_criteria[ac_name].append(epoch_val_criteria[ac_name])
@@ -182,7 +160,6 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
             wandb.log(log_dict)
         
->>>>>>> origin/main
 
         if verbose and epoch % print_every == 0:
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
