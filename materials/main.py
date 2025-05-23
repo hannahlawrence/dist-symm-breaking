@@ -311,7 +311,7 @@ def get_dataset(cfg, dataset_dir):
 
     if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and dataset_cfg.task_dependent_args.binary_detection):
         criterion = nn.CrossEntropyLoss()
-        aux_criteria = {'accuracy': utilsx.classification_loss}
+        aux_criteria = {'accuracy': utils.classification_loss}
     else:
         criterion = nn.MSELoss() # could make this smarter for group elements in the future
         if 'qm9' in dset_name: 

@@ -91,6 +91,11 @@ Note that the model can be changed, as shown below. Using the qm9_atomic dataset
 
 ```python main.py --config-name=qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
+### Task-Independent Canonicalization Metric: Predict g from gx
+
+Note that we use the ordinary QM9 dataset from torch geometric for this experiment.
+```python main.py --config-name=qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore ++dataset.split_args.split_type=ignore```
+
 ### Task-Dependent Detection Metric
 
 ```python main.py --config-name=qm9_task_detection ++dataset.augment_args.do_augment=False ++save_dir=ignore```
@@ -99,7 +104,7 @@ Note that the model can be changed, as shown below. Using the qm9_atomic dataset
 
 ```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
 
-## Local QM9 - to do
+## Local QM9
 
 ### Task-Independent Detection Metric
 

@@ -680,6 +680,10 @@ class E3ConvNet(nn.Module):
             irreps_out=self.irreps_out,
             irreps_hidden_list=[self.irreps_hidden],
         )
+        if 'reshape_out' in kwargs.keys():
+            self.reshape_out = kwargs['reshape_out']
+        else:
+            self.reshape_out = False
 
     @torch._dynamo.disable
     def process_input(data):
@@ -742,6 +746,8 @@ class E3ConvNet(nn.Module):
         if self.for_canon:
             gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
             # reshape?
+            if self.reshape_out:
+                return gs_out.reshape(gs_out.shape[0], -1)
             return gs_out
         else:
             return global_attr

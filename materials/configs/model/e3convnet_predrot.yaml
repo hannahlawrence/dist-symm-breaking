@@ -1,8 +1,8 @@
 name: "E3ConvNet"
 model_args:
-  irreps_out: 1x0e + 1x1e + 1x2e
-  irreps_hidden: 64x0e + 16x1o
-  irreps_sh: 1x0e + 1x1o
+  irreps_out: 3x1e #1x0e + 1x1e + 1x2e
+  irreps_hidden: 64x0e + 16x1e #64x0e + 16x1o
+  irreps_sh: 1x0e + 1x1e #1x0e + 1x1o
   num_layers: 3
   edge_attr_dim: 64
   atom_type_embedding_dim: 64
