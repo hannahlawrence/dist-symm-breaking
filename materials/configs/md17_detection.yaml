@@ -1,0 +1,6 @@
+defaults:
+  - _self_
+  - dataset: md17_detection
+  - model: transformer
+  - training: default_training
+  - pvalue: default_pvalue
