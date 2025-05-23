@@ -125,8 +125,12 @@ Note for e3convnet, there is a separate config in the model folder you must use 
 
 ## MD17
 At the moment, we have only implemented the task-independent metric for this dataset. The script is for a given molecule specified with dataset.mol_name.
+
+### Task-Dependent Detection Metric
 ```python main.py --config-name=md17_detection```
 
 ## OC20
 At the moment, we have only implemented the task-independent metric for this dataset. The catalyst or adsorbate can be filtered with dataset.filter_mol.
+
+### Task-Dependent Detection Metric
 ```python main.py --config-name=oc20_detection```
