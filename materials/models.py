@@ -323,8 +323,8 @@ class TransformerModel(nn.Module):
         x: [batch_size, max_nodes, num_node_features]
         mask: [batch_size, max_nodes], binary mask for padding
         """
-
-        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=29, filter_mol=kwargs['filter_mol'])
+        ### TODO: need to change this not to be hardcoded!!!
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=self.max_nodes, filter_mol=kwargs['filter_mol'])
 
         # Embed nodes
         # Note this currently assumes only atom types are passed in
@@ -742,7 +742,6 @@ class E3ConvNet(nn.Module):
 
         # print('global_attr', global_attr.shape)
         # print('global_attr first few', global_attr[0:3])
-
         if self.for_canon:
             gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
             # reshape?
@@ -990,6 +989,8 @@ class NodeTaskHead(nn.Module):
 
 class Graphormer3D(nn.Module):
     def __init__(self,
+                 num_inputs_without_pos,
+                 num_outputs,
                  embed_dim=128,
                  ffn_embed_dim=128,
                  attention_heads=32,
@@ -1000,8 +1001,8 @@ class Graphormer3D(nn.Module):
                  blocks=4,
                  layers=8,
                  num_kernel=32,
-                 num_outputs=1,  # this should match len(target_names)
-                 num_inputs_without_pos=11,
+                 #num_outputs=1,  # this should match len(target_names)
+                 #num_inputs_without_pos=11,
                  use_absolute_pos=True, #for energies, the model is invariant if we don't use absolute positions
                  **kwargs):
         super().__init__()

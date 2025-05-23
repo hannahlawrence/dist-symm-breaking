@@ -1,0 +1,26 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV
+
+name: "qm7" # or md17
+directory_name: "qm7"
+task: "detect_transform" # "regression"
+randomized_transform: True
+filter_mol: None
+canon: False # args to canon the whole dataset note this only works for QM7 atm
+canon_method: "dipole_inertia" # "dipole_inertia" # "closest" # "vanilla" # "label"
+detection_args:
+  transformed_class_balance: 0.5
+augment_args:
+  do_augment: False #True
+  canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
+  transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  train: True
+  val: True # can modulate these...
+  test: True
+split_args:
+  split_type: "random" # or "anderson"
+num_classes: 2 #12 2 # used for the model; changes depending on task! 
+num_inputs: 18 #14 # may be used for the model # should atom types be one hot
+num_inputs_without_pos: 1 #11 # may be used for the model 
+max_nodes: 23
+target: "dipole"
