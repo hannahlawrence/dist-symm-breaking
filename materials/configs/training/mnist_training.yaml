@@ -1,0 +1,11 @@
+epochs: 50
+learning_rate: 3e-4
+#  optimizer: "adam"
+batch_size: 128
+num_workers: 16
+print_every: 1
+use_wandb: True
+verbose: True
+split_seed: 0 # for determining train/val/test split
+training_seed: 0 # for randomness from training
+load_checkpoint_dir: None

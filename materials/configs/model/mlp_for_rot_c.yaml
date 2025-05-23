@@ -8,3 +8,4 @@ model_args:
   dropout: 0.1
 
 
+# did the transformer ever use dropout? should it?

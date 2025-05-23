@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17, ModelNet
+from atomic_datasets import QM9 as QM9Atomic
 from torch_geometric.loader import DataLoader
 from torch.utils.data import Dataset
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
@@ -25,6 +26,8 @@ from torch_geometric.nn import knn_graph
 
 
 
+from typing import Optional, Callable
+from glob import glob
 
 class RotatedQM9Dataset(QM9):
     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
@@ -120,15 +123,85 @@ class LocalQM9Dataset(QM9):
 # from torch_geometric.data import Data, Dataset
 #from torch_geometric.utils import subgraph
 class EfficientLocalQM9(torch_geometric.data.Dataset):
-    def __init__(self, root, transform=None, pre_transform=None):
+    def __init__(self, root, transform=None, pre_transform=None, specific_file='small2_processed_qm9.pt'):
         super().__init__(root, transform, pre_transform)
-        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+        print(f'loading from {specific_file}')
+        self.root = root
+        self.specific_file = specific_file
+        self.full_file_path = os.path.join(root, specific_file)
+        
+        if not os.path.exists(self.full_file_path):
+            self.generate_data()
+
+        self.data_list = torch.load(self.full_file_path, weights_only=False)
+
+    def generate_data(self):
+        dataset = QM9(root=os.path.join(os.path.dirname(self.root), 'qm9'))
+        dataset_len = len(dataset)
+        some_graphs = []
+        num_nodes_per_graph = 3
+        start = time.time()
+        for i, mol in enumerate(dataset):
+            if counter > 500000:
+                break
+            if i % 1000 == 0 and i>0:
+                elapsed = (time.time() - start) / 60.0
+                estimated_remaining = (elapsed / i) * (dataset_len - i)
+                print(f'{i} {elapsed} min cumulative.    estimated remaining {estimated_remaining} min, or {estimated_remaining/60.0} hours')
+            num_nodes = mol.pos.size(0)
+            for ig in range(num_nodes_per_graph):
+                node_idx = torch.randint(low=0, high=num_nodes, size=(1,))
+                sub_data = utils.get_neighborhood_data(mol, node_idx, idx_to_use=counter)
+                counter += 1
+                some_graphs.append(sub_data)
+
+        # Save the list of processed graphs
+        torch.save(some_graphs, self.full_file_path)
 
     def len(self):
         return len(self.data_list)
 
     def get(self, idx):
         return self.data_list[idx]
+    
+class QM7TensorDataset(torch_geometric.data.Dataset):
+    """
+    Data from QM7b https://www.nature.com/articles/s41597-019-0157-8/tables/2 CCSD level.
+    Loads data directly from .xyz files into list.  
+    
+    """
+    def __init__(self, file_dir, canon=False, canon_method="dipole_inertia", pattern = "molecule*.xyz", transform=None, pre_transform=None):
+        super().__init__()
+        self.file_dir = file_dir
+        self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
+        # maybe shouldn't load into memory here but the dataset isn't that big atm
+        self.data_list = [utils.parse_qm7_xyz_to_data(f,canon,canon_method) for f in self.files]
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.data_list)
+    
+    ### add edge index here 
+    def add_edge_index(self, data):
+        import e3tools
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+    
+    def __getitem__(self, idx):
+        """
+        Args:
+            idx (int): Index of the data sample.
+        
+        Returns:
+            sample (Data): The data sample at the given index.
+        """
+        sample = self.data_list[idx]
+
+        self.add_edge_index(sample)
+        
+        if self.transform:
+            sample = self.transform(sample)
+        
+        return sample
 
 class ModelNetDataset(Dataset):
     def __init__(self, root, name='40', transform=None, classes=-1):
@@ -153,7 +226,67 @@ class ModelNetDataset(Dataset):
         data = self.data[idx]
 
         return data
+    
+class QM9AtomicPyG(torch.utils.data.Dataset):
+    """QM9 dataset in PyTorch Geometric format."""
 
+    def __init__(self, root_dir, start_index = None, end_index = None,transform: Optional[Callable] = None):
+        super(QM9AtomicPyG, self).__init__()
+        self.dataset = QM9Atomic(root_dir, start_index, end_index, check_with_rdkit=False)
+        self.transform = transform
+        self.root_dir = root_dir
+        self.included_idxs, self.excluded_idxs = self.remove_uncharacterized()
+
+    def __len__(self):
+        return len(self.dataset)
+
+    @staticmethod
+    def reorder_properties(prop_dict):
+        target_names = [
+            "mu", "alpha", "homo", "lumo", "gap", "r2", "zpve",
+            "U0", "U", "H", "G", "Cv",
+            "U0_atom", "U_atom", "H_atom", "G_atom", "A", "B", "C",
+        ]
+
+        name_to_key = {
+            "U0": "u0", "U": "u298", "H": "h298", "G": "g298", "Cv": "cv",
+            "U0_atom": "u0_atom", "U_atom": "u298_atom", "H_atom": "h298_atom", "G_atom": "g298_atom",
+            "A": "A", "B": "B", "C": "C",
+            "mu": "mu", "alpha": "alpha", "homo": "homo", "lumo": "lumo",
+            "gap": "gap", "r2": "r2", "zpve": "zpve"
+        }
+
+        values = []
+        for name in target_names:
+            key = name_to_key[name]
+            if key not in prop_dict:
+                raise KeyError(f"Missing key '{key}' for target '{name}' in property dictionary.")
+            values.append(prop_dict[key])
+
+        return torch.as_tensor(values,dtype=torch.float32)
+    
+    #### todo add removing uncharacterized molecules to the class!!!
+    def remove_uncharacterized(self):
+        included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(self.root_dir)
+        return included_idxs, excluded_idxs
+
+    ### add edge index here 
+    def add_edge_index(self, data):
+        import e3tools
+        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+
+    def __getitem__(self, idx):
+        sample = self.dataset[idx]
+        sample = torch_geometric.data.Data(
+            pos=torch.as_tensor(sample["nodes"]["positions"],dtype=torch.float32),
+            z=torch.as_tensor(sample["nodes"]["species"],dtype=torch.long),
+            y=self.reorder_properties(sample['properties']).unsqueeze(0)
+        )
+        
+        self.add_edge_index(sample) 
+        if self.transform:
+            sample = self.transform(sample)
+        return sample
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """
@@ -162,13 +295,14 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
     Parameters:
         base_dataset (torch.utils.data.Dataset): the base dataset to be transformed
 
-        transform_operator (function): operator that applies the transform to an element of base_dataset (excluding the label). note that this operator should be deterministic; for example, a new rotation should not be randomly drawn every time the transform_operator is called. for this reason, transform_operator should also accept idx (the index in the dataset) as input
+        transform_operator (function): operator that applies the transform to an element of base_dataset (NOW INCLUDING the label). 
+            one may or may not want this operator to be deterministic; for example, a new rotation may or may not be randomly drawn every time the transform_operator is called. for this reason, transform_operator  also accepts idx (the index in the dataset) as input
 
         transformed_class_balance (float): number between 0.0 and 1.0, indicating what fraction of the original dataset to transform
 
     """
     # transform_operator can do the precomputed rotation stuff
-    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5, rotate_everything=False):
+    def __init__(self, base_dataset, transform_operator, transformed_class_balance=0.5, rotate_everything=False, ignore_label=True):
         super().__init__()
 
         self.base_dataset = base_dataset
@@ -188,6 +322,7 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
         self.transformed_mask = transformed_mask
 
         self.rotate_everything = rotate_everything
+        self.ignore_label = ignore_label
 
     def __len__(self):
         return len(self.base_dataset)
@@ -205,6 +340,13 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
             if self.rotate_everything:
                 data = self.transform_operator(data, idx)
             label = 0
+
+        if self.ignore_label:
+            try:
+                if isinstance(data, (list, tuple)) and len(data) > 1:
+                    data = data[0]
+            except TypeError:
+                pass
 
         return data, label
 
@@ -365,17 +507,16 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
 
-        if self.label_operator is not None:
-            data, label = self.label_operator(data)
-        
+        # changed order so that label_operator is last!
         for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
                 data = transform_operator(data, idx)
 
-        if self.label_operator is None:
-            return data
-        else:
+        if self.label_operator is not None:
+            data, label = self.label_operator(data)
             return data, label
+        else:
+            return data
 
 
 class DetectRotatedQM9Dataset(QM9):
@@ -790,6 +931,11 @@ class SwissRollDataset(Dataset):
 
         save_name = os.path.join(root, f'swiss_roll-prob_{prob}-z_relate_to_xy_{z_relate_to_xy}-num_samples_{num_samples}-max_r_{max_r}.pt')
 
+        # hack to make consistent (HL)
+        if self.z_relate_to_xy:
+            print('z relates to xy??')
+            self.prob = 1 - self.prob
+
         if os.path.exists(save_name) and not regen:
             loaded = torch.load(save_name)
             self.data = loaded['data']
@@ -829,6 +975,8 @@ class SwissRollDataset(Dataset):
         label_1 = torch.ones(data_1.shape[0]) * 0
         data_2 = torch.tensor(data_2)
         label_2 = torch.ones(data_2.shape[0]) * 1
+
+        breakpoint()
 
         
         if plot:
