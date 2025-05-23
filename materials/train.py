@@ -165,7 +165,6 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             print(f"Epoch {epoch + 1}, Train Loss: {epoch_train_loss:.2f}", end="")
             for i, (ac_name, _) in enumerate(aux_criteria.items()):
                 val = train_aux_criteria[ac_name][-1]
-                print('val', type(val))
                 if type(val) == float:
                     print(f" Train {ac_name}: {val:.2f}", end="")
                 else:
