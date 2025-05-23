@@ -75,6 +75,8 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 # check whether MetaPairAugmentedDataset comes up
                 if dataset_cfg.task_dependent_args.binary_detection:
                     cx, y = apply_canon_to_pair(canon_model, data)
+
+       
                     data = smush_for_MLP([cx, y])
                 else:
                     # apply canon just to x
