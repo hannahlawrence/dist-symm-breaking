@@ -149,6 +149,50 @@ def canonicalize_points(points, method='closest'):
 
     return canonicalized_points
 
+def get_fixed_random_rotation_matrix(data):
+    """
+    Generate a deterministic pseudo-random 3x3 rotation matrix based on a hash of the input data.
+    
+    Args:
+        data (torch_geometric.data.Data): Contains at least 'pos' (N x 3) and 'z' (N, atomic numbers).
+    
+    Returns:
+        torch.Tensor: 3x3 rotation matrix (orthonormal, det=+1)
+    """
+    import hashlib
+    # Extract data as numpy arrays for hashing
+    pos_np = data.pos.cpu().numpy()
+    z_np = data.z.cpu().numpy()
+
+    # Flatten and convert to bytes
+    pos_bytes = pos_np.tobytes()
+    z_bytes = z_np.tobytes()
+
+    # Combine and hash
+    combined = pos_bytes + z_bytes
+    hash_digest = hashlib.sha256(combined).digest()
+
+    # Use first 4 or 8 bytes of hash to create seed int
+    seed = int.from_bytes(hash_digest[:4], byteorder='big', signed=False)
+
+    # Create numpy RandomState with seed
+    rng = np.random.RandomState(seed)
+
+    # Generate a random 3x3 matrix
+    random_matrix = rng.randn(3, 3)
+
+    # Use QR decomposition to get orthonormal matrix
+    q, r = np.linalg.qr(random_matrix)
+
+    # Ensure determinant is +1 (proper rotation)
+    if np.linalg.det(q) < 0:
+        q[:, 2] *= -1
+
+    # Convert to torch tensor on the right device and dtype
+    R = torch.tensor(q, dtype=data.pos.dtype, device=data.pos.device)
+
+    return R
+
 def get_canonical_rotation_matrix_qm7(data, method='closest'):
     """
     Get the rotation matrix to canonicalize points.
@@ -181,37 +225,43 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
 
         u1 = v1 / torch.norm(v1)
         proj_v2_u1 = torch.dot(v2, u1) * u1
-        u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)
-        u3 = torch.cross(u1, u2)
+        delta = v2 - proj_v2_u1
+        norm_delta = torch.norm(delta)
+        if norm_delta < 1e-6:
+            # fall back to identity rotation or some default
+            R = torch.eye(3, device=points.device)
+        else:
 
-        R = torch.stack([u1, u2, u3], dim=1)
-        if torch.det(R) < 0:
-            R[:, 2] *= -1
+            u2 = (v2 - proj_v2_u1) / torch.norm(v2 - proj_v2_u1)
+            u3 = torch.cross(u1, u2)
+
+            R = torch.stack([u1, u2, u3], dim=1)
+            if torch.det(R) < 0:
+                R[:, 2] *= -1
 
     elif method == 'dipole':
         dipole_vector = data.dipole.mean(dim=0)
         dipole_norm = torch.norm(dipole_vector)
         if dipole_norm < 1e-6:
-            print("Dipole moment is zero — falling back to 'inertia' alignment.")
-            return get_canonical_rotation_matrix_qm7(data, method='inertia')
-        
-        dipole_vector = dipole_vector / dipole_norm
-        z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
-
-        if torch.allclose(dipole_vector, z_axis, atol=1e-5):
-            R = torch.eye(3, device=points.device, dtype=points.dtype)
+            R = torch.eye(3, device=points.device)
         else:
-            v = torch.cross(dipole_vector, z_axis)
-            s = torch.norm(v)
-            c = torch.dot(dipole_vector, z_axis)
-            vx = torch.tensor([
-                [0, -v[2], v[1]],
-                [v[2], 0, -v[0]],
-                [-v[1], v[0], 0]
-            ], dtype=points.dtype, device=points.device)
-            R = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s**2 + 1e-8))
-            if torch.det(R) < 0:
-                R[:, 2] *= -1
+            dipole_vector = dipole_vector / dipole_norm
+            z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+
+            if torch.allclose(dipole_vector, z_axis, atol=1e-5):
+                R = torch.eye(3, device=points.device, dtype=points.dtype)
+            else:
+                v = torch.cross(dipole_vector, z_axis)
+                s = torch.norm(v)
+                c = torch.dot(dipole_vector, z_axis)
+                vx = torch.tensor([
+                    [0, -v[2], v[1]],
+                    [v[2], 0, -v[0]],
+                    [-v[1], v[0], 0]
+                ], dtype=points.dtype, device=points.device)
+                R = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s**2 + 1e-8))
+                if torch.det(R) < 0:
+                    R[:, 2] *= -1
 
     elif method == 'inertia':
         I = torch.zeros(3, 3, device=points.device)
@@ -275,7 +325,9 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
 
         # Compose the two rotations
         R = Rz @ eigvecs
-
+    elif method == 'hash':
+        # Generate a deterministic pseudo-random rotation matrix based on a hash of the input data
+        R = get_fixed_random_rotation_matrix(data)
     else:
         raise ValueError(f"Unknown method: {method}")
 
@@ -303,6 +355,17 @@ def canonicalize_qm7(data,method="closest"):
     data.alpha_tensor = rotated_alpha.clone().detach()
     data.quadrupole = rotated_quadrupole.clone().detach()
     return data
+
+def canonicalize_everything(MetaAugmentedDataset, method='closest'):
+    """
+    Canonicalizes all molecules in the dataset using the specified method.
+    """
+    for i, data in enumerate(MetaAugmentedDataset):
+        # print('canonicalizing', i)
+        data = canonicalize_qm7(data[0], method=method)
+        MetaAugmentedDataset[i][0] = data
+        MetaAugmentedDataset[i][1] = data.dipole[0,:]
+    return MetaAugmentedDataset
 
 # Apply rotation to a molecule
 def rotate_molecule(data, quaternion, mode='quaternion'):
@@ -1090,6 +1153,44 @@ def to_rdkit_molecule(data: torch_geometric.data.Data) -> Chem.Mol:
     
     return mol
 
+def qm9_species_to_atomic_numbers(z):
+    qm9_atomic_numbers = np.array([1, 6, 7, 8, 9])
+    return qm9_atomic_numbers[z]
+
+def visualize_qm9_atomic_data(data, savename=None):
+    from openbabel import pybel
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
+    import py3Dmol
+
+    atom_numbers = qm9_species_to_atomic_numbers(data.z)
+    xyz_lines = [f"{len(data.z)}\n\n"]
+    for z_val, coord in zip(atom_numbers, data.pos):
+        sym = Chem.GetPeriodicTable().GetElementSymbol(int(z_val))
+        xyz_lines.append(f"{sym} {coord[0]:.4f} {coord[1]:.4f} {coord[2]:.4f}\n")
+    xyz_str = "".join(xyz_lines)
+
+    mol_ob = pybel.readstring("xyz", xyz_str)
+    mol_block_str = mol_ob.write("mol")
+    mol = Chem.MolFromMolBlock(mol_block_str, removeHs=False)
+
+    # Calculate formula
+    formula = rdMolDescriptors.CalcMolFormula(mol)
+
+    view = py3Dmol.view(
+        data=Chem.MolToMolBlock(mol),
+        style={"stick": {}, "sphere": {"scale": 0.3}}
+    )
+    view.zoomTo()
+
+    if savename is not None:
+        html = f"<h3>Molecular formula: {formula}</h3>\n" + view._make_html()
+        with open(savename, "w") as f:
+            f.write(html)
+    else:
+        print(f"Molecular formula: {formula}")
+        view.show()
+
 def visualize_qm9_data(data, savename=None):
     mol = to_rdkit_molecule(data)
     view = py3Dmol.view(
@@ -1217,7 +1318,7 @@ def remove_uncharacterized_molecules(
     included_idxs = np.array(sorted(list(set(range(Ngdb9)) - set(excluded_idxs))))
     return included_idxs, excluded_idxs
 
-def parse_qm7_xyz_to_data(filepath):
+def parse_qm7_xyz_to_data(filepath,canon=False,canon_method="dipole_inertia"):
     """
     Reads a .xyz file from https://www.nature.com/articles/s41597-019-0157-8#Tab2 
     at the CCSD level of theory containing polarizability, dipole, and quadrupole moments
@@ -1276,5 +1377,8 @@ def parse_qm7_xyz_to_data(filepath):
         quadrupole=quadrupole_tensor,
     )
     data.name=name
-
-    return data
+    if canon == False:
+        return data
+    else:
+        data = canonicalize_qm7(data, method=canon_method)
+        return data

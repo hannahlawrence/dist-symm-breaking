@@ -6,6 +6,8 @@ directory_name: "qm7"
 task: "detect_transform" # "regression"
 randomized_transform: True
 filter_mol: None
+canon: False # args to canon the whole dataset note this only works for QM7 atm
+canon_method: "dipole_inertia" # "dipole_inertia" # "closest" # "vanilla" # "label"
 detection_args:
   transformed_class_balance: 0.5
 augment_args:

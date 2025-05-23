@@ -89,12 +89,12 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
     Loads data directly from .xyz files into list.  
     
     """
-    def __init__(self, file_dir, pattern = "molecule*.xyz", transform=None, pre_transform=None):
+    def __init__(self, file_dir, canon=False, canon_method="dipole_inertia", pattern = "molecule*.xyz", transform=None, pre_transform=None):
         super().__init__()
         self.file_dir = file_dir
         self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
         # maybe shouldn't load into memory here but the dataset isn't that big atm
-        self.data_list = [utils.parse_qm7_xyz_to_data(f) for f in self.files]
+        self.data_list = [utils.parse_qm7_xyz_to_data(f,canon,canon_method) for f in self.files]
         self.transform = transform
 
     def __len__(self):
