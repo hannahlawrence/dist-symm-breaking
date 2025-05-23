@@ -37,3 +37,28 @@ The next step is to add a model in models.py that can process your dataset. The 
 Once this is implemented, you will need to make new configs for the dataset, the model, and potentially the training (all in the configs directory). 
 
 ** Todo: streamline the process for adding a new dataset so that it's not scattered across functions!
+
+
+# Running Modelnet Experiment
+
+## Task-independent metric
+
+<pre>
+DATA_DIR=...  python main.py dataset=modelnet_detection model=transformer_for_modelnet training=modelnet_training ++training.epochs=30 
+</pre>
+
+## Direct prediction task-dependent metric
+<pre>
+DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c training=modelnet_training ++training.epochs=300 
+</pre>
+
+## Task-dependent detection metric
+<pre>
+DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c_y training=modelnet_training ++model.++training.epochs=1200  
+</pre>
+
+## Classification Task
+<pre>
+#Augmentation setting can be changed at augment_args in dataset config. 
+DATA_DIR=...  python main.py dataset=modelnet_classification model=transformer_for_modelnet training=modelnet_training ++model.hidden_dim=256 ++model.num_heads=8  ++model.num_layers=6   ++training.epochs=300 ++training.batch_size=128
+</pre>
