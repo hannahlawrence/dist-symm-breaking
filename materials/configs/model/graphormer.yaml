@@ -2,5 +2,5 @@ name: "Graphormer3D"
 
 ### Note, this is not compatible with the config structure atm ###
 model_args:
-  num_inputs_without_pos: 11
-  output_dim: ${dataset.num_classes}
+  num_inputs_without_pos: ${dataset.num_inputs_without_pos}
+  num_outputs: ${dataset.num_classes}

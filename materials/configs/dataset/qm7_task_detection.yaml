@@ -1,0 +1,44 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV
+
+name: "qm7" # or md17
+directory_name: "qm7"
+task: "task_dependent" # "regression"
+randomized_transform: True
+filter_mol: None
+canon: False # args to canon the whole dataset note this only works for QM7 atm
+canon_method: "dipole_inertia" # "dipole_inertia" # "closest" # "vanilla" # "label"
+detection_args:
+  transformed_class_balance: 0.5
+task_dependent_args:
+  binary_detection: True
+  mismatched_pair_balance: 0.5 # only used for binary detection
+  c_args:
+    learned: False # set to backprop through c, or just use initialization
+    init_nz: True
+    name: "E3ConvNet"
+    model_args:
+      irreps_out: 2x1e
+      irreps_hidden: 16x0e + 4x1e #64x0e + 16x1o
+      irreps_sh: 1x0e + 1x1e
+      num_layers: 3
+      edge_attr_dim: 16 #64
+      atom_type_embedding_dim: 18 #64
+      num_atom_types: 18
+      max_radius: 5.0
+      for_canon: True 
+
+augment_args:
+  do_augment: False #True
+  canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
+  transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  train: True
+  val: True # can modulate these...
+  test: True
+num_classes: 6 #2 #12 2 # used for the model; changes depending on task! 
+num_inputs: 18 # may be used for the model 
+num_inputs_without_pos: 1 #11 # may be used for the model 
+max_nodes: 23
+target: "quadrupole"
+split_args:
+  split_type: "random"

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import utils 
 import models
-from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaDetectionDataset, MetaPairDetectionDataset, MetaAugmentedDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, QM7TensorDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -98,11 +98,20 @@ def get_transform_operator(dataset_cfg, return_g=False):
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
     if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20':
+        ### TODO MD17 forces and energies should be equivariant
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions, return_g=return_g))
         else:
-            transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions, return_g=return_g))
-    elif 'toycircle' in dset_name: # return_g unimplemented for the rest of the datasets, so far
+            transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
+    # TODO implement rotation version for QM7, here we have vectors and rank 2 tensors!!!
+    ### maybe would be best to just rotate everything for consistency and then we don't have to worry
+    ### about passing in the target???
+    elif 'qm7' in dset_name:
+        if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
+            transform_operator = (lambda data, idx: utils.randomized_rotation_qm7(data, idx, fixed_quaternions))
+        else:
+            transform_operator = (lambda data, idx: utils.memoized_rotation_qm7(data, idx, fixed_quaternions))
+    elif 'toycircle' in dset_name:
         transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1])) #, data[1]))
     elif 'swissroll' in dset_name:
         # data is batch x 3
@@ -148,6 +157,11 @@ def get_label_operator(dataset_cfg, base_dataset, transform_operator=None):
         else:
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
+    elif 'qm7' in dset_name:
+        # the means and stds are not used for QM7, but we need to pass them in for consistency
+        means, stds = utils.get_qm7_means_stds(base_dataset,dataset_cfg.target)
+        label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target))
+        # label operator
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
@@ -194,6 +208,13 @@ def get_canonicalize_operator(dataset_cfg):
         else:
             method = 'closest'
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
+    elif 'qm7' in dset_name:
+        #TODO implement multiple equivariant options for this/align with the dipole moment?
+        if 'canonicalize_method' in dataset_cfg.augment_args:
+            method = dataset_cfg.augment_args.canonicalize_method
+        else:
+            method = 'closest'
+        canonicalize_operator = (lambda data, idx: utils.canonicalize_qm7(data, method=method))
     elif dset_name == 'md17':
         canonicalize_operator = None    
     elif dset_name == 'oc20':
@@ -237,6 +258,10 @@ def get_dataset(cfg, dataset_dir):
         else:
             base_dataset = QM9(root=dataset_dir)
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
+    elif 'qm7' in dset_name:
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir,canon=dataset_cfg.canon,canon_method=dataset_cfg.canon_method)
+        means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
+        # TODO do we need to standardize? not sure
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
     elif dset_name == 'oc20':
@@ -272,7 +297,6 @@ def get_dataset(cfg, dataset_dir):
         absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
-
     if augment_args.do_augment:
         # can we have it do this either way??
         transform_list = []
@@ -323,6 +347,20 @@ def get_dataset(cfg, dataset_dir):
                 aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means=None, stds=None, normalize=False)), 'rot_angle': (lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=True))}
             else:
                 aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
+            val = means[0]
+            formatted_means = ", ".join(f"{x:.2f}" for x in val)
+            val = stds[0]
+            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+            print('means', formatted_means)
+            print('stds', formatted_stds)
+        elif 'qm7' in dset_name:
+            # per component logging for dipole (would need to change for other tensors)
+            aux_criteria = {
+                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[0].item()),
+                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[1].item()),
+                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[2].item()),
+                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)).item())
+            }
             val = means[0]
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
             val = stds[0]
@@ -445,7 +483,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
     return train_set, val_set, test_set
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or 'qm7' in dataset_type:
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader
@@ -464,6 +502,7 @@ def get_model(model_cfg):
 
     if "E3" in model_cfg.name:
         model = torch.compile(model,fullgraph=True,dynamic=True)
+    
     return model.to(device)
 
 def get_canon_model(cfg):
