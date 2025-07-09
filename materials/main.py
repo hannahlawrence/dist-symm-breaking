@@ -377,10 +377,10 @@ def get_dataset(cfg, dataset_dir):
         elif 'qm7' in dset_name:
             # per component logging for dipole (would need to change for other tensors)
             aux_criteria = {
-                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[0].item()),
-                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[1].item()),
-                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)[2].item()),
-                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],unnorm=False)).item())
+                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[0].item()),
+                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[1].item()),
+                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[2].item()),
+                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)).item())
             }
             val = means[0]
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
