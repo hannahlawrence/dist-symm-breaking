@@ -24,6 +24,9 @@ from torch import Tensor
 from torch_geometric.nn import knn_graph
 from torchvision import datasets, transforms
 import random
+import copy
+
+from torch_geometric.data import Batch
 
 torch._C._jit_set_profiling_mode(False)
 torch._C._jit_set_profiling_executor(False)
@@ -363,6 +366,69 @@ class TransformerModel(nn.Module):
 
         return pooled  # shape: [batch_size, hidden_dim]
 
+class SO3FrameAveragedTransformer(nn.Module):
+    def __init__(self, base_model: nn.Module, n_rotations: int = 10, output_is_vector: bool = False):
+        """
+        Wraps a TransformerModel and applies SO(3) frame averaging.
+
+        Args:
+            base_model (nn.Module): An instance of TransformerModel.
+            n_rotations (int): Number of random rotations.
+            output_is_vector (bool): Whether the model outputs vectors.
+        """
+        super().__init__()
+        self.model = base_model
+        self.n_rotations = n_rotations
+        self.output_is_vector = output_is_vector
+
+    def forward(self, data, **kwargs):
+        """
+        Args:
+            data: Dictionary containing `x`, where x[:,:,1:] has positions.
+        Returns:
+            Averaged model output after rotating inputs and (if needed) unrotating outputs.
+        """
+        device = next(self.model.parameters()).device
+        data = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in data.items()}
+
+        # Get x, mask using preprocess (which your model uses)
+        x, mask = preprocess(data, dataset_type=kwargs['dataset_type'], max_nodes=self.model.max_nodes, filter_mol=kwargs['filter_mol'])
+        x_orig = x.clone()
+
+        # Indices where 3D positions are stored
+        pos_start = self.model.num_inputs_without_pos
+        pos_end = pos_start + 3
+
+        # Sample rotations
+        rotations = utils.sample_random_rotations(self.n_rotations).to(device)
+
+        outputs = []
+
+        for rot in rotations:
+            # Clone the input
+            x_rot = x_orig.clone()
+            pos = x_rot[:, :, pos_start:pos_end]  # shape (B, N, 3)
+            pos_rot = torch.matmul(pos, rot.T)  # apply R^T to positions
+            x_rot[:, :, pos_start:pos_end] = pos_rot
+
+            # Clone data and set rotated x
+            data_rot = copy.deepcopy(data)
+            data_rot['x'] = x_rot
+
+            # Forward pass through base model
+            out = self.model(data_rot, **kwargs)  # shape: (B, output_dim)
+
+            if self.output_is_vector:
+                # Rotate back the output vectors
+                out = torch.matmul(out, rot)
+
+            outputs.append(out)
+
+        outputs = torch.stack(outputs, dim=0)  # (n_rot, B, output_dim)
+        avg_output = outputs.mean(dim=0)       # (B, output_dim)
+
+        return avg_output
+
 class TransformerforRotModel(nn.Module):
     def __init__(self, make_rotation=False, **kwargs): #num_node_features, hidden_dim, num_heads, num_layers, output_dim, num_inputs_without_pos = 1, max_nodes=29,use_all_encoding =False):
         super().__init__()
@@ -597,6 +663,21 @@ class C2EMLP(nn.Module):
                 raise ValueError('Wrong Activation Function')
         
         return x.reshape(batch_size, -1)
+    
+class C2EMLP_for_swiss_roll(nn.Module):
+    def __init__(self, in_dim=3, hidden_dim = 256, output_dim=2, activation="relu"):
+        super().__init__()
+        self.n_input = in_dim
+        self.n_output = hidden_dim
+        self.activation = activation
+        
+        self.network = nn.Sequential(C2LiftLayer(n_input=in_dim, n_output=hidden_dim),
+                                C2EMLP(n_input=hidden_dim, n_output=hidden_dim, activation=activation),
+                                C2EMLP(n_input=hidden_dim, n_output=hidden_dim, activation=activation),
+                                C2EMLP(n_input=hidden_dim, n_output=output_dim, activation=activation))
+    
+    def forward(self, x,**kwargs):
+        return self.network(x)  # output shape: [batch_size, n_classes]
 
 class C2Canonicalization(nn.Module):
     def __init__(self, n_input=3, hidden_dim=512, beta=1.0, output_g=False):
@@ -959,11 +1040,26 @@ class NN_swiss_roll(nn.Module):
         x = self.fc3(x)
         return x
 
+class C2AveNN_swiss_roll(nn.Module):
+    def __init__(self, in_dim=3, hidden_dim=128, output_dim=2):
+        super(C2AveNN_swiss_roll, self).__init__()
+        self.base_model = NN_swiss_roll(in_dim, hidden_dim, output_dim)
+        
+    def forward(self, x, **kwargs):
+        x_id = x
+        x_ = x[:,:2]
+        x_flip = (1 - x[:,2])
+        x_flip = torch.cat([x_, x_flip.unsqueeze(1)], dim=1)
+        out_id = self.base_model(x_id)
+        out_g = self.base_model(x_flip)
+        
+        out_avg = 0.5 * (out_id + out_g)
+        return out_avg
+
 ### Graphormer model ###
 @torch.jit.script
 def softmax_dropout(input, dropout_prob: float, is_training: bool):
     return F.dropout(F.softmax(input, -1), dropout_prob, is_training)
-
 
 class SelfMultiheadAttention(nn.Module):
     def __init__(
@@ -1300,6 +1396,62 @@ class Graphormer3D(nn.Module):
         #node_target_mask = output_mask.unsqueeze(-1)
         return eng_output#, node_output, node_target_mask
 
+
+class Graphormer3D_SO3Ave(Graphormer3D):
+    def __init__(self, num_inputs_without_pos, num_outputs, n_rotations: int = 10, output_is_vector: bool = False):
+        """
+        Wraps a Graphormer3D model and applies SO(3) frame averaging at inference time.
+
+        Args:
+            base_model (nn.Module): The original Graphormer3D model.
+            n_rotations (int): Number of random SO(3) rotations to average over.
+            output_is_vector (bool): If True, treats the output as a 3D vector and rotates it back before averaging.
+        """
+        super().__init__(num_inputs_without_pos=num_inputs_without_pos, num_outputs=num_outputs)
+        self.n_rotations = n_rotations
+        self.output_is_vector = output_is_vector
+
+    def forward(self, data, **kwargs):
+        """
+        Forward pass with SO(3) frame averaging.
+        Args:
+            data: Dictionary or data object containing `x`, where x[:,:,1:4] are 3D positions.
+            kwargs: Additional args passed to the base model.
+        Returns:
+            Tensor of shape (B, output_dim)
+        """
+        device = next(super().parameters()).device
+
+        # Sample random SO(3) rotations
+        rotations = utils.sample_random_rotations(self.n_rotations).to(device)  # (n_rot, 3, 3)
+
+        outputs = []
+        
+        for rot in rotations:
+            # Rotate positions
+            pos_rot = torch.matmul(data.pos, rot.T)  # (total_nodes, 3)
+
+            data_rot = Batch()
+            for key in data.keys():
+                if key == 'pos':
+                    data_rot[key] = pos_rot
+                else:
+                    data_rot[key] = data[key]
+
+            # Forward pass
+            out = super().forward(data_rot, **kwargs)
+
+            # Rotate output back if it's a vector
+            if self.output_is_vector:
+                if out.ndim == 2:  # (B, 3)
+                    out = torch.matmul(out, rot)
+                elif out.ndim == 3:  # (B, N, 3)
+                    out = torch.matmul(out, rot)
+
+            outputs.append(out)
+
+        outputs = torch.stack(outputs, dim=0)  # (n_rot, B, ...)
+        return outputs.mean(dim=0)
 
 
 EPS = 1e-6
@@ -1661,6 +1813,24 @@ class SimpleCNN(nn.Module):
         x = self.conv_net(x)
         x = self.fc(x)
         return x
+
+class GroupAveragedSimpleCNN(SimpleCNN):
+    def __init__(self, num_classes=10, group='C4'):
+        super().__init__(num_classes)
+        if group == 'C4':
+            self.angles = [0, 90, 180, 270]
+        else:
+            raise NotImplementedError(f"Group {group} not supported")
+
+    def forward(self, x, **kwargs):
+        outputs = []
+        for angle in self.angles:
+            x_rot = transforms.functional.rotate(x, angle)
+            y = super().forward(x_rot, **kwargs)
+            outputs.append(y)
+
+        outputs = torch.stack(outputs, dim=0)  # shape: [4, B, C]
+        return outputs.mean(dim=0)             # shape: [B, C]
     
 def rotate_batch(x, k):
     return torch.rot90(x, k=k, dims=[2, 3])

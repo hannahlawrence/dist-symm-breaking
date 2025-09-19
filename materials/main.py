@@ -162,8 +162,12 @@ def get_label_operator(dataset_cfg, base_dataset, transform_operator=None):
     elif 'qm7' in dset_name:
         # the means and stds are not used for QM7, but we need to pass them in for consistency
         means, stds = utils.get_qm7_means_stds(base_dataset,dataset_cfg.target)
-        label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target))
-        # label operator
+        if dataset_cfg.target in ['alpha_tensor', 'quadrupole']:
+            # need to convert label to irreps for higher order tensors
+            label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target,to_irreps=True))
+        else:
+            label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target,to_irreps=False))
+            # label operator
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
@@ -271,7 +275,7 @@ def get_dataset(cfg, dataset_dir):
         base_dataset = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
         print(len(base_dataset))
     elif 'qm7' in dset_name:
-        base_dataset = QM7TensorDataset(file_dir=dataset_dir,canon=dataset_cfg.canon,canon_method=dataset_cfg.canon_method)
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir,filter_polar = dataset_cfg.filter_polar)
         means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
         # TODO do we need to standardize? not sure
     elif dset_name == 'md17':
@@ -310,26 +314,44 @@ def get_dataset(cfg, dataset_dir):
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
     if augment_args.do_augment:
-        # can we have it do this either way??
         transform_list = []
-        transform_first = False
-        if 'transform_first' in augment_args and augment_args.transform_first:
-            transform_first = True
+        transform_first = getattr(augment_args, 'transform_first', False)
+
+        canonicalize_index = None  # track this
+        transform_index = None     # optional, if you want to reference later
 
         if augment_args.canonicalize > 0:
+            canonicalize_index = len(transform_list)
             transform_list.append((canonicalize_operator, augment_args.canonicalize))
+
         if augment_args.transform > 0:
+            transform_index = len(transform_list)
             transform_list.append((transform_operator, augment_args.transform))
-        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
 
         if transform_first and len(transform_list) == 2:
             transform_list.reverse()
+            # Update indices accordingly
+            canonicalize_index, transform_index = transform_index, canonicalize_index
 
-        # turn off base_dataset transforms as needed
+        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list, label_operator=label_operator)
+
         for split in ['train', 'val', 'test']:
             if not getattr(augment_args, split):
-                print(f'Turning off {split} augmentation')
-                processed_dataset.turn_off_transforms(absolute_inds[split])
+                print(f"Turning off {split} augmentation (except canonicalization)")
+                # If canonicalization is None, exclude=[] (no-op)
+                # Exclude canonicalization from being turned off if canonicalize_all is True
+                # Recalculate exclude inside the loop
+                exclude = []
+                if getattr(augment_args, 'canonicalize_all', False) and canonicalize_index is not None:
+                    exclude = [canonicalize_index]
+                    print(" (except canonicalization)")
+                else:
+                    print()
+
+                processed_dataset.turn_off_transforms(
+                    absolute_inds[split],
+                    exclude_indices=exclude
+                )
     else:
         processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator) #base_dataset 
 
@@ -376,18 +398,33 @@ def get_dataset(cfg, dataset_dir):
             print('stds', formatted_stds)
         elif 'qm7' in dset_name:
             # per component logging for dipole (would need to change for other tensors)
-            aux_criteria = {
-                'MAE_x': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[0].item()),
-                'MAE_y': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[1].item()),
-                'MAE_z': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)[2].item()),
-                'MAE_norm': (lambda outputs, targets: torch.mean(utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :],normalize=False)).item())
-            }
-            val = means[0]
-            formatted_means = ", ".join(f"{x:.2f}" for x in val)
-            val = stds[0]
-            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
-            print('means', formatted_means)
-            print('stds', formatted_stds)
+            if dataset_cfg.target == 'dipole':
+                aux_criteria = {
+                    'MAE_x': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[0].item()),
+                    'MAE_y': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[1].item()),
+                    'MAE_z': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[2].item()),
+                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])).item()),
+                    'MAE_vector_norm': (lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item())
+                }
+                val = means[0]
+                formatted_means = ", ".join(f"{x:.2f}" for x in val)
+                val = stds[0]
+                formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+                print('means', formatted_means)
+                print('stds', formatted_stds)
+            elif dataset_cfg.target == 'alpha_tensor' or dataset_cfg.target == 'quadrupole':
+                # stored in xx,yy,zz,xy,xz,yz format
+                aux_criteria = {
+                    'MAE_xx': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[0].item()),
+                    'MAE_yy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[1].item()),
+                    'MAE_zz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[2].item()),
+                    'MAE_xy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[3].item()),
+                    'MAE_xz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[4].item()),
+                    'MAE_yz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[5].item()),
+                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)).item()),
+                    'MAE_tensor_norm': (lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs,outputs.device,to_irreps=False) - utils.get_e3nn_matrix(targets,targets.device,to_irreps=False), dim=1)).item())
+                }
+
         elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'MNIST' in dset_name or 'modelnet' in dset_name:
             criterion = nn.CrossEntropyLoss()
             aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}

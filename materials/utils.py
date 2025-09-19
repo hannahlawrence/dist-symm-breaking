@@ -38,6 +38,11 @@ def generate_many_random_quaternions(num):
         fixed_quaternions[i] = generate_random_quaternion()
     return fixed_quaternions
 
+def sample_random_rotations(n_rotations):
+    """Generate n_rotations random rotation matrices from SO(3)."""
+    from scipy.spatial.transform import Rotation as R
+    return torch.tensor(R.random(n_rotations).as_matrix(), dtype=torch.float32)  # (n_rot, 3, 3)
+
 def random_rotation_matrix():
     """
     Generate a random 3x3 rotation matrix in PyTorch.
@@ -193,17 +198,85 @@ def get_fixed_random_rotation_matrix(data):
 
     return R
 
+def align_vectors(v_from, v_to):
+    v_from = v_from / v_from.norm()
+    v_to = v_to / v_to.norm()
+
+    cross = torch.cross(v_from, v_to)
+    dot = torch.dot(v_from, v_to)
+    if torch.allclose(cross, torch.zeros_like(cross), atol=1e-6):
+        # Already aligned or opposite
+        if dot > 0:
+            return torch.eye(3)
+        else:
+            # 180-degree rotation around any orthogonal vector
+            orth = torch.tensor([1.0, 0.0, 0.0])
+            if torch.allclose(v_from, orth, atol=1e-3):
+                orth = torch.tensor([0.0, 1.0, 0.0])
+            axis = torch.cross(v_from, orth)
+            axis = axis / axis.norm()
+            return rotation_matrix(axis, torch.tensor(torch.pi))
+    
+    axis = cross / cross.norm()
+    angle = torch.acos(torch.clamp(dot, -1.0, 1.0))
+    return rotation_matrix(axis, angle)
+
+def rotation_matrix(axis, angle):
+    axis = axis / axis.norm()
+    K = torch.tensor([
+        [0, -axis[2], axis[1]],
+        [axis[2], 0, -axis[0]],
+        [-axis[1], axis[0], 0]
+    ])
+    I = torch.eye(3)
+    return I + torch.sin(angle) * K + (1 - torch.cos(angle)) * K @ K
+
+def is_lex_smaller(a, b):
+    """
+    Lexicographically compare two coordinate arrays a and b.
+    Args:
+        a, b: np.ndarray shape (N_atoms, 3)
+    Returns:
+        True if a < b lex order, else False.
+    """
+    a_flat = np.array(a).flatten()
+    b_flat = np.array(b).flatten()
+    for x, y in zip(a_flat, b_flat):
+        if x < y:
+            return True
+        elif x > y:
+            return False
+    return False  # equal arrays not smaller
+
+def molecule_signature(mol):
+    """
+    Compute signature for canonicalization:
+    Sort atoms by species string then by coords (rounded).
+    Assumes molecule is already centered.
+    """
+    coords = np.array([site.coords for site in mol.sites])
+    species = [site.species_string for site in mol.sites]
+    # Combine for sorting
+    sites = list(zip(species, coords))
+    # Sort by species then lex coords
+    sites_sorted = sorted(sites, key=lambda x: (x[0], *np.round(x[1], 6)))
+    coords_sorted = np.array([s[1] for s in sites_sorted])
+    return coords_sorted
+
 def get_canonical_rotation_matrix_qm7(data, method='closest'):
     """
     Get the rotation matrix to canonicalize points.
 
     Args:
         data (torch_geometric.data.Data): Contains pos, z, and optionally dipole.
-        method (str): 'closest', 'dipole', 'inertia', or 'dipole_inertia'.
+        method (str): 'closest', 'dipole', 'inertia', or 'dipole_inertia'. Note that
+        the data has already been centered to the center of nuclear charge so there's no need
+        to recompute the center of mass. 
 
     Returns:
         torch.Tensor: A 3x3 rotation matrix.
     """
+    ### TODO: clean this up
     points = data.pos
     if points.size(1) != 3:
         raise ValueError("Input tensor must have dimensions N x 3.")
@@ -211,12 +284,6 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
     from ase.data import atomic_masses
     z = data.z.cpu().numpy()
     masses = torch.tensor([atomic_masses[int(i)] for i in z], dtype=torch.float32, device=points.device)
-
-    # Center points for inertia/dipole methods
-    if method in ['inertia', 'dipole_inertia']:
-        ### currently not actually applying this to points, is this correct?  
-        center_of_mass = (points.T @ masses) / masses.sum()
-        points = points - center_of_mass
 
     if method == 'closest':
         norms = torch.norm(points, dim=1)
@@ -240,94 +307,134 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
                 R[:, 2] *= -1
 
     elif method == 'dipole':
-        dipole_vector = data.dipole.mean(dim=0)
+        dipole_vector = data.dipole[0,:]
         dipole_norm = torch.norm(dipole_vector)
-        if dipole_norm < 1e-6:
+        if dipole_norm < 1e-8:
             R = torch.eye(3, device=points.device)
         else:
             dipole_vector = dipole_vector / dipole_norm
             z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
 
-            if torch.allclose(dipole_vector, z_axis, atol=1e-5):
+            if torch.allclose(dipole_vector, z_axis, atol=1e-8):
                 R = torch.eye(3, device=points.device, dtype=points.dtype)
+            elif torch.allclose(dipole_vector, -z_axis, atol=1e-8):
+                R = torch.diag(torch.tensor([1., -1., -1.], device=points.device))
+
             else:
-                v = torch.cross(dipole_vector, z_axis)
-                s = torch.norm(v)
-                c = torch.dot(dipole_vector, z_axis)
-                vx = torch.tensor([
-                    [0, -v[2], v[1]],
-                    [v[2], 0, -v[0]],
-                    [-v[1], v[0], 0]
-                ], dtype=points.dtype, device=points.device)
-                R = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s**2 + 1e-8))
-                if torch.det(R) < 0:
-                    R[:, 2] *= -1
+                R = align_vectors(dipole_vector, torch.tensor([0., 0., 1.]))
+
 
     elif method == 'inertia':
+        # Compute the inertia tensor
         I = torch.zeros(3, 3, device=points.device)
         for i in range(points.shape[0]):
             r = points[i]
             m = masses[i]
             I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
         
+        # Diagonalize inertia tensor
         eigvals, eigvecs = torch.linalg.eigh(I)
-        idx = torch.argsort(eigvals)
+        idx = torch.argsort(eigvals)  # ascending
         R = eigvecs[:, idx]
+
+        # Make it a proper rotation
         if torch.det(R) < 0:
-            R[:, 2] *= -1
+            R[:, 2] *= -1 
 
-    elif method == 'dipole_inertia':
-        dipole_vector = data.dipole.mean(dim=0)
-        dipole_norm = torch.norm(dipole_vector)
-        if dipole_norm < 1e-6:
-            print("Dipole moment is zero — falling back to 'inertia' alignment.")
-            return get_canonical_rotation_matrix_qm7(data, method='inertia')
-        
-        # Align dipole to z-axis
-        dipole_vector = dipole_vector / dipole_norm
-        z_axis = torch.tensor([0.0, 0.0, 1.0], dtype=points.dtype, device=points.device)
+    elif method == 'pointgroup':
+        # Note for C1 (a significant part of the dataset), this does nothing
+        # For now, try this, and then make more physically informed? idk
+        from pymatgen.core.structure import Molecule
+        from pymatgen.symmetry.analyzer import PointGroupAnalyzer
+        from pymatgen.core.operations import SymmOp
+        from pymatgen.core.periodic_table import Element
 
-        v = torch.cross(dipole_vector, z_axis)
-        s = torch.norm(v)
-        c = torch.dot(dipole_vector, z_axis)
-        vx = torch.tensor([
-            [0, -v[2], v[1]],
-            [v[2], 0, -v[0]],
-            [-v[1], v[0], 0]
-        ], dtype=points.dtype, device=points.device)
-        Rz = torch.eye(3, device=points.device) + vx + (vx @ vx) * ((1 - c) / (s ** 2 + 1e-8))
-        if torch.det(Rz) < 0:
-            Rz[:, 2] *= -1
+        points = points.cpu().numpy()
+        species = [Element.from_Z(int(z_i)) for z_i in z]
+        mol = Molecule(species, points)
+        pga = PointGroupAnalyzer(mol)
+        sym_ops = pga.get_symmetry_operations()
 
-        # Rotate points to bring dipole to z-axis
-        aligned = points @ Rz
+        min_signature = None
+        best_mol = mol
+        best_op = SymmOp.from_rotation_and_translation(np.eye(3), np.zeros(3))
 
-        # Now apply inertia alignment in the xy-plane
+        for op in sym_ops:
+            transformed = mol.copy()
+            transformed.apply_operation(op)
+            sig = molecule_signature(transformed)
+
+            if min_signature is None or is_lex_smaller(sig, min_signature):
+                min_signature = sig
+                best_mol = transformed
+                best_op = op
+        R = torch.tensor(best_op.rotation_matrix, dtype=torch.float32, device=points.device)
+    
+    elif method == 'inertia_pointgroup':
+        # First canonicalize using inertia, then use pointgroup to disambiguate
+        from pymatgen.core.structure import Molecule
+        from pymatgen.symmetry.analyzer import PointGroupAnalyzer
+        from pymatgen.core.operations import SymmOp
+        from pymatgen.core.periodic_table import Element
         I = torch.zeros(3, 3, device=points.device)
-        for i in range(aligned.shape[0]):
-            r = aligned[i]
+        for i in range(points.shape[0]):
+            r = points[i]
             m = masses[i]
             I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
-
+        
+        # Diagonalize inertia tensor
         eigvals, eigvecs = torch.linalg.eigh(I)
-        idx = torch.argsort(eigvals)
-        eigvecs = eigvecs[:, idx]
-        if torch.det(eigvecs) < 0:
-            eigvecs[:, 2] *= -1
+        idx = torch.argsort(eigvals)  # ascending
+        R = eigvecs[:, idx]
 
-        # We fix the z-axis (dipole), so only adjust x-y
-        # Make sure eigvecs[:, 2] is aligned with z-axis
-        z_index = torch.argmax(torch.abs(eigvecs.T @ torch.tensor([0., 0., 1.], device=points.device)))
-        if z_index != 2:
-            # Permute columns to move z-axis to last
-            order = [i for i in range(3) if i != z_index] + [z_index]
-            eigvecs = eigvecs[:, order]
+        # Make it a proper rotation
+        if torch.det(R) < 0:
+            R[:, 2] *= -1 
 
-        # Compose the two rotations
-        R = Rz @ eigvecs
+        points_aligned = points @ R.T
+        points_aligned = points.cpu().numpy()
+        species = [Element.from_Z(int(z_i)) for z_i in z]
+        mol = Molecule(species, points_aligned)
+        pga = PointGroupAnalyzer(mol)
+        sym_ops = pga.get_symmetry_operations()
+
+        min_signature = None
+        best_mol = mol
+        best_op = SymmOp.from_rotation_and_translation(np.eye(3), np.zeros(3))
+
+        for op in sym_ops:
+            transformed = mol.copy()
+            transformed.apply_operation(op)
+            sig = molecule_signature(transformed)
+
+            if min_signature is None or is_lex_smaller(sig, min_signature):
+                min_signature = sig
+                best_mol = transformed
+                best_op = op
+        R_pg = torch.tensor(best_op.rotation_matrix, dtype=torch.float32, device=points.device)
+        R = R_pg @ R  # Combine the two rotations
+
     elif method == 'hash':
         # Generate a deterministic pseudo-random rotation matrix based on a hash of the input data
-        R = get_fixed_random_rotation_matrix(data)
+        # first canonicalize using inertia
+        # then apply a random hash-based rotation
+        I = torch.zeros(3, 3, device=points.device)
+        for i in range(points.shape[0]):
+            r = points[i]
+            m = masses[i]
+            I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
+        
+        # Diagonalize inertia tensor
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        idx = torch.argsort(eigvals)  # ascending
+        R = eigvecs[:, idx]
+
+        # Make it a proper rotation
+        if torch.det(R) < 0:
+            R[:, 2] *= -1
+        # then get a random rotation matrix based on a hash of the input data
+        R_hash = get_fixed_random_rotation_matrix(data)
+        R = R_hash @ R  # Combine the two rotations
     else:
         raise ValueError(f"Unknown method: {method}")
 
@@ -343,9 +450,11 @@ def canonicalize_qm7(data,method="closest"):
     R = torch.tensor(R, dtype=torch.float32, device=dev)
 
     # Step 2: Apply the rotation matrix to the positions
-    rotated_positions = torch.einsum('ij,nj->ni', R, data.pos) #torch.matmul(points, R.T)
+    rotated_positions = data.pos@R.T#torch.einsum('ij,nj->ni', R, data.pos) #torch.matmul(points, R.T)
     # Step 3: Apply the rotation matrix to the dipole moment
-    rotated_dipole = torch.einsum('ij,nj->ni', R, data.dipole) #torch.matmul(points, R.T)
+    #print(data.dipole)
+    rotated_dipole = data.dipole@R.T#torch.einsum('ij,nj->ni', R, data.dipole) #torch.matmul(points, R.T)
+    #print(rotated_dipole)
     rotated_alpha = rotate_symmetric_tensor(data.alpha_tensor,R,dev)
     # rotated quadrupole
     rotated_quadrupole = rotate_symmetric_tensor(data.quadrupole,R,dev)
@@ -405,6 +514,30 @@ def rotate_symmetric_tensor(tensor,R, dev):
     ], dtype=torch.float32, device=dev).unsqueeze(0)
 
     return rotated_6
+
+def get_e3nn_matrix(tensor, dev,to_irreps=True):
+    """
+    Converts a symmetric tensor in the format [xx, yy, zz, xy, xz, yz] to irreps.
+    """
+    import e3nn
+    tp_target = e3nn.o3.ReducedTensorProducts('ij', i='1o', j='1o',filter_ir_out=[e3nn.o3.Irrep("0e"), e3nn.o3.Irrep("2e")])
+    change_of_basis = tp_target.change_of_basis.to(dev)
+    if to_irreps: 
+        xx, yy, zz, xy, xz, yz = tensor.squeeze()
+        mat = torch.tensor([
+            [xx, xy, xz],
+            [xy, yy, yz],
+            [xz, yz, zz],
+        ], dtype=torch.float32, device=dev)
+        mat_output = torch.einsum('lij,ij -> l',change_of_basis,mat)
+        
+    else:
+        # convert from irreps back to original tensor
+        mat_output = torch.einsum('lij,...l-> ij', change_of_basis,tensor)
+        return torch.tensor([mat_output[0, 0], mat_output[1, 1], mat_output[2, 2],
+                        mat_output[0, 1], mat_output[0, 2], mat_output[1, 2]], device=dev).unsqueeze(0)
+
+    return mat_output
 
 
 def rotate_qm7_quantities(data, quaternion, mode='quaternion'):
@@ -751,6 +884,19 @@ def qm9_regression_mae(outputs, targets, means, stds, normalize=True):
         unnorm_outputs = unnormalize_outputs(outputs, means, stds)
         unnorm_targets = unnormalize_outputs(targets, means, stds)
     
+    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
+    return torch.mean(mae_per_batch, 0)
+
+
+def qm7_regression_mae(outputs, targets, means, stds, from_irreps=False):
+    # just making this a new function, for now are not normalized
+    if not from_irreps:
+        unnorm_outputs = outputs
+        unnorm_targets = targets
+    else:
+        unnorm_outputs = get_e3nn_matrix(outputs, outputs.device, to_irreps=False)
+        unnorm_targets = get_e3nn_matrix(targets, targets.device, to_irreps=False)
+
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
 
@@ -1174,11 +1320,18 @@ def get_label_from_qm9_element_atomic(data, means, stds, target="All"):
         label = (data.y[:, prop_idx] - means[0, :]) / stds[0, :]
     return data, label
 
-def get_label_from_qm7_element(data, means, stds, target="dipole"):
+def get_label_from_qm7_element(data, means, stds, target="dipole",to_irreps=False):
     if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
         raise ValueError(f"Unsupported target: {target}")
     val = getattr(data,target)
-    label = val[0,:]#= (val[0,:]-means[0,:])/stds[0,:]
+    # normalization needs to happen after canonicalization, not implementing for now 
+    # need to convert to irreps for symemtric tensors
+    if to_irreps and target in ["alpha_tensor", "quadrupole"]:
+        # need to convert label to irreps
+        # def get_e3nn_matrix(tensor, dev,to_irreps=True)
+        label = get_e3nn_matrix(val[0,:],data.pos.device,to_irreps=True)
+    else:
+        label = val[0,:]#= (val[0,:]-means[0,:])/stds[0,:]
     return data, label
 
 def get_label_from_md17_element(data, means, stds):
@@ -1529,7 +1682,7 @@ def remove_uncharacterized_molecules(
     included_idxs = np.array(sorted(list(set(range(Ngdb9)) - set(excluded_idxs))))
     return included_idxs, excluded_idxs
 
-def parse_qm7_xyz_to_data(filepath,canon=False,canon_method="dipole_inertia"):
+def parse_qm7_xyz_to_data(filepath):
     """
     Reads a .xyz file from https://www.nature.com/articles/s41597-019-0157-8#Tab2 
     at the CCSD level of theory containing polarizability, dipole, and quadrupole moments
@@ -1588,8 +1741,4 @@ def parse_qm7_xyz_to_data(filepath,canon=False,canon_method="dipole_inertia"):
         quadrupole=quadrupole_tensor,
     )
     data.name=name
-    if canon == False:
-        return data
-    else:
-        data = canonicalize_qm7(data, method=canon_method)
-        return data
+    return data

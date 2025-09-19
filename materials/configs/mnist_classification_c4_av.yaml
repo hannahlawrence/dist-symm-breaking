@@ -1,0 +1,7 @@
+defaults:
+  - _self_
+  - dataset: mnist_classification
+  - model: cnn_for_mnist_group_av
+  - training: mnist_training
+  - pvalue: default_pvalue
+
