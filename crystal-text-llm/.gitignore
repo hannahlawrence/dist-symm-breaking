@@ -1,0 +1,12 @@
+# Ignore model weights, datasets, logs, etc.
+*.pt
+*.bin
+*.h5
+*.ckpt
+*.zip
+*.tar.gz
+data
+checkpoints/
+wandb/
+saved_samples
+old_dot_git

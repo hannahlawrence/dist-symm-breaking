@@ -1,0 +1,106 @@
+{
+  "os":  "Linux-5.4.0-208-generic-x86_64-with-glibc2.31",
+  "python":  "CPython 3.10.16",
+  "startedAt":  "2025-08-06T21:34:18.012008Z",
+  "args":  [
+    "--run-name",
+    "crystal_permutation_classifier_20250806_173409",
+    "--data-path",
+    "data/basic",
+    "--model-name",
+    "distilbert-base-uncased",
+    "--batch-size",
+    "16",
+    "--max-length",
+    "512",
+    "--learning-rate",
+    "2e-5",
+    "--num-epochs",
+    "10",
+    "--use-amp"
+  ],
+  "program":  "/home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py",
+  "codePath":  "crystal_classifier.py",
+  "codePathLocal":  "crystal_classifier.py",
+  "git":  {
+    "remote":  "https://github.com/facebookresearch/crystal-text-llm.git",
+    "commit":  "7458b2896e76a389589da1c3ffe2a18a028260fb"
+  },
+  "email":  "hllawrence@gmail.com",
+  "root":  ".",
+  "host":  "potato.mit.edu",
+  "executable":  "/home/hanlaw/crystal-llm/.venv/bin/python",
+  "cpu_count":  32,
+  "cpu_count_logical":  64,
+  "gpu":  "NVIDIA RTX A5000",
+  "gpu_count":  8,
+  "disk":  {
+    "/":  {
+      "total":  "1888000495616",
+      "used":  "1662177693696"
+    }
+  },
+  "memory":  {
+    "total":  "540843618304"
+  },
+  "gpu_nvidia":  [
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-64aa5aae-18ad-58a3-0dc1-d1b92668c8b4"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-9e83cd71-5a36-d9fb-2add-95655acb5ccf"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-8e81238b-cad4-06dc-3c1c-d7ee88594f05"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-f5a5285c-fdc8-323e-0989-fbdeafce1366"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-501fcb01-26be-887c-8c97-be7f6c046814"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-ecee1530-e95f-bdea-5fcf-a6f06ee11733"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-9f8ef600-be11-ff8d-4437-fb96b50cc13f"
+    },
+    {
+      "name":  "NVIDIA RTX A5000",
+      "memoryTotal":  "25757220864",
+      "cudaCores":  8192,
+      "architecture":  "Ampere",
+      "uuid":  "GPU-7328e264-8dae-dea0-4df2-783683ac803c"
+    }
+  ],
+  "cudaVersion":  "12.8",
+  "writerId":  "nqfr5try998l43patt12mz6zlcdey0at"
+}

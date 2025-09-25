@@ -1,0 +1,30 @@
+2025-08-06 17:34:18,013 INFO    MainThread:2956465 [wandb_setup.py:_flush():80] Current SDK version is 0.21.0
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_setup.py:_flush():80] Configure stats pid to 2956465
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_setup.py:_flush():80] Loading settings from /home/hanlaw/.config/wandb/settings
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_setup.py:_flush():80] Loading settings from /home/hanlaw/dist-symm-breaking/crystal-text-llm/wandb/settings
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_setup.py:_flush():80] Loading settings from environment variables
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_init.py:setup_run_log_directory():703] Logging user logs to ./wandb/run-20250806_173418-ba8vd80c/logs/debug.log
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_init.py:setup_run_log_directory():704] Logging internal logs to ./wandb/run-20250806_173418-ba8vd80c/logs/debug-internal.log
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_init.py:init():830] calling init triggers
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_init.py:init():835] wandb.init called with sweep_config: {}
+config: {'_wandb': {}}
+2025-08-06 17:34:18,014 INFO    MainThread:2956465 [wandb_init.py:init():871] starting backend
+2025-08-06 17:34:18,272 INFO    MainThread:2956465 [wandb_init.py:init():874] sending inform_init request
+2025-08-06 17:34:18,290 INFO    MainThread:2956465 [wandb_init.py:init():882] backend started and connected
+2025-08-06 17:34:18,292 INFO    MainThread:2956465 [wandb_init.py:init():953] updated telemetry
+2025-08-06 17:34:18,311 INFO    MainThread:2956465 [wandb_init.py:init():977] communicating run to backend with 90.0 second timeout
+2025-08-06 17:34:18,882 INFO    MainThread:2956465 [wandb_init.py:init():1029] starting run threads in backend
+2025-08-06 17:34:19,230 INFO    MainThread:2956465 [wandb_run.py:_console_start():2458] atexit reg
+2025-08-06 17:34:19,230 INFO    MainThread:2956465 [wandb_run.py:_redirect():2306] redirect: wrap_raw
+2025-08-06 17:34:19,230 INFO    MainThread:2956465 [wandb_run.py:_redirect():2375] Wrapping output streams.
+2025-08-06 17:34:19,231 INFO    MainThread:2956465 [wandb_run.py:_redirect():2398] Redirects installed.
+2025-08-06 17:34:19,233 INFO    MainThread:2956465 [wandb_init.py:init():1075] run started, returning control to user process
+2025-08-06 17:36:51,534 INFO    MainThread:2956465 [wandb_run.py:_config_callback():1363] config_cb None None {'model_name': 'distilbert-base-uncased', 'learning_rate': 2e-05}
+2025-08-06 17:55:24,579 INFO    MainThread:2956465 [wandb_run.py:_config_callback():1363] config_cb None None {'model_name': 'distilbert-base-uncased', 'learning_rate': 2e-05}
+2025-08-06 17:55:31,538 INFO    MainThread:2956465 [wandb_run.py:_finish():2224] finishing run hllawrence/crystal-classification/ba8vd80c
+2025-08-06 17:55:31,538 INFO    MainThread:2956465 [wandb_run.py:_atexit_cleanup():2423] got exitcode: 0
+2025-08-06 17:55:31,539 INFO    MainThread:2956465 [wandb_run.py:_restore():2405] restore
+2025-08-06 17:55:31,539 INFO    MainThread:2956465 [wandb_run.py:_restore():2411] restore done
+2025-08-06 17:55:45,187 INFO    MainThread:2956465 [wandb_run.py:_footer_history_summary_info():3903] rendering history
+2025-08-06 17:55:45,188 INFO    MainThread:2956465 [wandb_run.py:_footer_history_summary_info():3935] rendering summary
+2025-08-06 17:55:45,189 INFO    MainThread:2956465 [wandb_run.py:_footer_sync_info():3864] logging synced files

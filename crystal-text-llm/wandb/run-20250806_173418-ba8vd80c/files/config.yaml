@@ -1,0 +1,131 @@
+_wandb:
+    value:
+        cli_version: 0.21.0
+        e:
+            nqfr5try998l43patt12mz6zlcdey0at:
+                args:
+                    - --run-name
+                    - crystal_permutation_classifier_20250806_173409
+                    - --data-path
+                    - data/basic
+                    - --model-name
+                    - distilbert-base-uncased
+                    - --batch-size
+                    - "16"
+                    - --max-length
+                    - "512"
+                    - --learning-rate
+                    - "2e-5"
+                    - --num-epochs
+                    - "10"
+                    - --use-amp
+                codePath: crystal_classifier.py
+                codePathLocal: crystal_classifier.py
+                cpu_count: 32
+                cpu_count_logical: 64
+                cudaVersion: "12.8"
+                disk:
+                    /:
+                        total: "1888000495616"
+                        used: "1662177693696"
+                email: hllawrence@gmail.com
+                executable: /home/hanlaw/crystal-llm/.venv/bin/python
+                git:
+                    commit: 7458b2896e76a389589da1c3ffe2a18a028260fb
+                    remote: https://github.com/facebookresearch/crystal-text-llm.git
+                gpu: NVIDIA RTX A5000
+                gpu_count: 8
+                gpu_nvidia:
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-64aa5aae-18ad-58a3-0dc1-d1b92668c8b4
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-9e83cd71-5a36-d9fb-2add-95655acb5ccf
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-8e81238b-cad4-06dc-3c1c-d7ee88594f05
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-f5a5285c-fdc8-323e-0989-fbdeafce1366
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-501fcb01-26be-887c-8c97-be7f6c046814
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-ecee1530-e95f-bdea-5fcf-a6f06ee11733
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-9f8ef600-be11-ff8d-4437-fb96b50cc13f
+                    - architecture: Ampere
+                      cudaCores: 8192
+                      memoryTotal: "25757220864"
+                      name: NVIDIA RTX A5000
+                      uuid: GPU-7328e264-8dae-dea0-4df2-783683ac803c
+                host: potato.mit.edu
+                memory:
+                    total: "540843618304"
+                os: Linux-5.4.0-208-generic-x86_64-with-glibc2.31
+                program: /home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py
+                python: CPython 3.10.16
+                root: .
+                startedAt: "2025-08-06T21:34:18.012008Z"
+                writerId: nqfr5try998l43patt12mz6zlcdey0at
+        m:
+            - "1": trainer/global_step
+              "6":
+                - 3
+              "7": []
+            - "2": '*'
+              "5": 1
+              "6":
+                - 1
+              "7": []
+        python_version: 3.10.16
+        t:
+            "1":
+                - 1
+                - 9
+                - 11
+                - 41
+                - 49
+                - 71
+                - 103
+                - 105
+            "2":
+                - 1
+                - 9
+                - 11
+                - 41
+                - 49
+                - 71
+                - 103
+                - 105
+            "3":
+                - 2
+                - 7
+                - 13
+                - 66
+            "4": 3.10.16
+            "5": 0.21.0
+            "6": 4.55.0
+            "12": 0.21.0
+            "13": linux-x86_64
+learning_rate:
+    value: 2e-05
+model_name:
+    value: distilbert-base-uncased

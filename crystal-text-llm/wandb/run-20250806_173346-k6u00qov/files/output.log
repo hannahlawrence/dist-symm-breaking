@@ -1,0 +1,32 @@
+Traceback (most recent call last):
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py", line 267, in <module>
+    main(args)
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py", line 247, in main
+    trainer.fit(model, data_module)
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/trainer.py", line 561, in fit
+    call._call_and_handle_interrupt(
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/call.py", line 48, in _call_and_handle_interrupt
+    return trainer_fn(*args, **kwargs)
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/trainer.py", line 599, in _fit_impl
+    self._run(model, ckpt_path=ckpt_path)
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/trainer.py", line 974, in _run
+    call._call_setup_hook(self)  # allow user to set up LightningModule in accelerator environment
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/call.py", line 107, in _call_setup_hook
+    _call_lightning_datamodule_hook(trainer, "setup", stage=fn)
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pytorch_lightning/trainer/call.py", line 198, in _call_lightning_datamodule_hook
+    return fn(*args, **kwargs)
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py", line 170, in setup
+    full_dataset = CrystalClassificationDataset(
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/crystal_classifier.py", line 40, in __init__
+    original_crystal_str = self.original_dataset[i]
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/hl_access_data.py", line 83, in __getitem__
+    crystal_str = self.crystal_string(vals)
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/hl_access_data.py", line 73, in crystal_string
+    return get_crystal_string(input_dict[k])
+  File "/home/hanlaw/dist-symm-breaking/crystal-text-llm/hl_access_data.py", line 23, in get_crystal_string
+    structure = Structure.from_str(cif_str, fmt="cif", sort_structure=False) # adding the sort_structure bit
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pymatgen/core/structure.py", line 3106, in from_str
+    parser = CifParser.from_str(input_string, **kwargs)
+  File "/home/hanlaw/crystal-llm/.venv/lib/python3.10/site-packages/pymatgen/io/cif.py", line 416, in from_str
+    return cls(StringIO(cif_string), **kwargs)
+TypeError: CifParser.__init__() got an unexpected keyword argument 'sort_structure'

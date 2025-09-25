@@ -1,0 +1,12 @@
+# Ignore model weights, datasets, logs, etc.
+*.pt
+*.bin
+*.h5
+*.ckpt
+*.zip
+*.tar.gz
+crystal-text-llm/data/*
+crystal-text-llm/checkpoints/*
+crystal-text-llm/wandb/*
+crystal-text-llm/saved_samples/*
+crystal-text-llm/old_dot_git/*
