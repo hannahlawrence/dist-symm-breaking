@@ -1,7 +1,7 @@
 defaults:
   - _self_
   - dataset: swiss_roll_classification
-  - model: mlp_for_swissroll
+  - model: mlp_for_swissroll #mlp_for_swissroll
   - training: swiss_roll_training
   - pvalue: default_pvalue
 

@@ -1,6 +1,6 @@
 name: "E3ConvNet"
 model_args:
-  irreps_out: 1x1o
+  irreps_out: 1x0e+1x2e
   irreps_hidden: 64x0e + 16x1o + 8x2e
   irreps_sh: 1x0e + 1x1o + 1x2e
   num_layers: 3

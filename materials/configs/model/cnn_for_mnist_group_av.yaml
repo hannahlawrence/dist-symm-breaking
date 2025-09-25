@@ -1,0 +1,4 @@
+name: "GroupAveragedSimpleCNN"
+
+model_args:
+  num_classes: ${dataset.num_classes}

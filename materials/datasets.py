@@ -173,12 +173,20 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
     Loads data directly from .xyz files into list.  
     
     """
-    def __init__(self, file_dir, canon=False, canon_method="dipole_inertia", pattern = "molecule*.xyz", transform=None, pre_transform=None):
+    def __init__(self, file_dir, pattern = "molecule*.xyz", transform=None, pre_transform=None, filter_polar = False,filter_low_symm = False):
         super().__init__()
         self.file_dir = file_dir
         self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
         # maybe shouldn't load into memory here but the dataset isn't that big atm
-        self.data_list = [utils.parse_qm7_xyz_to_data(f,canon,canon_method) for f in self.files]
+        # shouldn't canonicalize here bc then the entire dataset will automatically be canonicalized
+        # if filter_polar, filter for nonzero dipoles
+        if filter_polar:
+            self.files = [f for f in self.files if np.linalg.norm(utils.parse_qm7_xyz_to_data(f)['dipole']) > 0.1]
+            print(f'Filtered {len(self.files)} files with nonzero dipoles from {len(glob(os.path.join(self.file_dir,pattern)))} total files.') 
+        ### TODO implement this tomorrow
+        if filter_low_symm:
+            pass
+        self.data_list = [utils.parse_qm7_xyz_to_data(f) for f in self.files]
         self.transform = transform
 
     def __len__(self):
@@ -499,10 +507,19 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
 
         self.label_operator = label_operator
 
-    def turn_off_transforms(self, indices):
+    def turn_off_transforms(self, indices, exclude_indices=None):
+        """
+        Turn off transforms for the given data indices.
+        
+        Args:
+            indices: indices to turn off transforms for
+            exclude_indices: list of transform indices to *exclude* (i.e., keep on)
+        """
+        exclude_indices = set(exclude_indices or [])
         for i, tm in enumerate(self.transformed_masks):
-            tm[indices] = False
-            self.transformed_masks[i] = tm
+            if i not in exclude_indices:
+                tm[indices] = False
+                self.transformed_masks[i] = tm
 
     def __len__(self):
         return len(self.base_dataset)
@@ -979,7 +996,7 @@ class SwissRollDataset(Dataset):
         data_2 = torch.tensor(data_2)
         label_2 = torch.ones(data_2.shape[0]) * 1
 
-        breakpoint()
+        #breakpoint()
 
         
         if plot:

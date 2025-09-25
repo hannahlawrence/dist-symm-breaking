@@ -6,12 +6,12 @@ directory_name: "qm7"
 task: "regression" #"detect_transform" # 
 randomized_transform: True
 filter_mol: None
-canon: False # args to canon the whole dataset note this only works for QM7 atm
-canon_method: "dipole_inertia" # "dipole_inertia" # "closest" # "vanilla" # "label"
+filter_polar: True # filter for nonzero dipoles
 detection_args:
   transformed_class_balance: 0.5
 augment_args:
-  do_augment: False 
+  do_augment: False
+  canonicalize_all: True 
   canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
   canonicalize_method: 'closest'
   transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
