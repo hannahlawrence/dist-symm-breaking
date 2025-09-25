@@ -15,12 +15,12 @@
 * training.py - contains train and eval scripts
 * main.py - driver for processing configs, setting up datasets/model/optimizer, calling training code, and saving plots
 
-# set up notes
+# Setup notes
 You should set an environment variable DATA_DIR that points to the directory where your dataset is stored. It is assumed that it's stored in a folder given by the dataset's name (see code, this should be easy to tweak as needed, e.g. by adding a new field to the dataset configs). wandb logging is used by default, which will prompt logging in, but you can also turn it off via +training.use_wandb=False 
 
 # Config notes
 We  use config files to set up runs (see hydra documentation [here](https://hydra.cc/docs/tutorials/basic/your_first_app/simple_cli/)). 
-The most important concepts are that there can be a hierarchical system of configs, which all get combined via hydra. For example, we will choose a different config for training, for the dataset, and for the model, which are all referenced in config.yaml. config.yaml describes the defaults, but they can be overridden from the command line. For example, consider changing the number of trianing epochs. Here, because this field already exists in the default, dataset.epochs=10. For something like save_dir that doesn't exist, you can use a plus sign: +save_dir='run_name'. If you want to do the fastest thing, use two pluses "++", which will make a new entry if it doesn't exist, or override it if it does: "++training.epochs=20"
+The most important concept is that there is a hierarchical system of configs, which all get combined via hydra. For example, we will choose a different config for training, for the dataset, and for the model, which are all referenced by filename in config.yaml. config.yaml describes the defaults, but they can be overridden from the command line. For example, consider changing the number of trianing epochs. Here, because this field already exists in the default, dataset.epochs=10. For something like save_dir that doesn't exist, you can use a plus sign: +save_dir='run_name'. Using two pluses "++", which will make a new entry if it doesn't exist, or override it if it does: "++training.epochs=20"
 
 # Example function calls
 
@@ -30,11 +30,29 @@ The most important concepts are that there can be a hierarchical system of confi
 
 # guide to adding a new dataset
 
-There are several steps to adding a new dataset in the current repository's setup. You will first need to define your dataset class in datasets.py, and import it into main.py. It should have basic functionality: "__getitem__(self, idx)" should return a pair (datapoint, idx). Then, you need to update the function get_dataset in main.py, which will involve your new dataset class - but that's not all! You also need to define the associated operators to canonicalize and label your data. The function "canonicalize_operator" takes as input data and idx, and outputs the canonicalized data. The function "label_operator" takes as input just a datapoint, and outputs its label. (For standard torchvision datasets, this operator is trivial, as the datapoint already includes the label as the second element of a tuple, but for molecular datasets the label may need to be extracted in a dataset-dependent way.) The function "transform_operator" takes as input just a datapoint (again, however it is returned by the base dataset), and transforms it. This allows for both invariance and equivariance, depending on how it is defined. You can define these three functions in utils.py, and simply import them to main.py. As an example, you can look at ToyCircleDataset.
+There are several steps to adding a new dataset in the current repository's setup.
 
-The next step is to add a model in models.py that can process your dataset. The class name of this model will be used in the config. If you would like to use the task-dependent metric, you also need to add (1) a model that learns to output a canonicalization c(x), (2) a binary classification model that takes as input pairs (c(x), y), and/or (3) a prediction model that takes as input just c(x) and tries to predict y.
+1. You will first need to define your dataset class in datasets.py, and import it into main.py. It should have basic functionality: "__getitem__(self, idx)" should return a pair (datapoint, idx). 
 
-Once this is implemented, you will need to make new configs for the dataset, the model, and potentially the training (all in the configs directory). 
+2. Then, you need to update the function get_dataset in main.py, which will involve your new dataset class - but that's not all! 
+
+You also need to define the associated operators to canonicalize and label your data. 
+
+3. The function "canonicalize_operator" takes as input data and idx, and outputs the canonicalized data. 
+
+4. The function "label_operator" takes as input just a datapoint, and outputs its label. (For standard torchvision datasets, this operator is trivial, as the datapoint already includes the label as the second element of a tuple, but for molecular datasets the label may need to be extracted in a dataset-dependent way.) 
+
+5. The function "transform_operator" takes as input just a datapoint (again, however it is returned by the base dataset), and transforms it. This allows for both invariance and equivariance, depending on how it is defined. You can define these three functions in utils.py, and simply import them to main.py. As an example, you can look at ToyCircleDataset.
+
+Almost there!
+
+6. The next step is to add a model in models.py that can process your dataset. The class name of this model will be used in the config. 
+
+7. If you would like to use the task-dependent metric, you also need to add (1) a model that learns to output a canonicalization c(x), (2) a binary classification model that takes as input pairs (c(x), y), and/or (3) a prediction model that takes as input just c(x) and tries to predict y.
+
+Once this is implemented, there's one final step:
+
+8. You will need to make new configs for the dataset, the model, and potentially the training (all in the configs directory). 
 
 ** Todo: streamline the process for adding a new dataset so that it's not scattered across functions!
 
@@ -83,7 +101,7 @@ As before, one can turn augmentation on/off in the same way.
 
 ### Ordinary prediction task (regression)
 
-Note that the model can be changed, as shown below. Using the qm9_atomic dataset, we are using anderson splits, the property can be changed by changing dataset.target.
+Note that the model can be changed, as shown below. Using the qm9_atomic dataset, we are using the standard Anderson splits (i.e. from Cormorant, which were subsequently used by EDM and its follow-ups). The property to predict can be changed by setting dataset.target, as shown below.
 
 ```python main.py --config-name=qm9_regression model=e3convnet ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++dataset.name='qm9_atomic' +dataset.split_args.split_type='anderson' ++dataset.target='U0' ++save_dir=ignore```
 
@@ -103,6 +121,16 @@ Note that we use the ordinary QM9 dataset from torch geometric for this experime
 ### Task-Dependent Prediction Metric
 
 ```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+
+## Local QM9
+
+### Task-Independent Detection Metric
+
+```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Task-Independent Canonicalization Metric: Predict g from gx
+
+```python main.py --config-name=local_qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
 ## QM7b response properties
 
@@ -156,15 +184,7 @@ DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c
 DATA_DIR=...  python main.py dataset=modelnet_classification model=transformer_for_modelnet training=modelnet_training ++model.hidden_dim=256 ++model.num_heads=8  ++model.num_layers=6   ++training.epochs=300 ++training.batch_size=128
 </pre>
 
-## Local QM9
 
-### Task-Independent Detection Metric
-
-```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
-
-### Task-Independent Canonicalization Metric: Predict g from gx
-
-```python main.py --config-name=local_qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
 ## MD17
 At the moment, we have only implemented the task-independent metric for this dataset. The script is for a given molecule specified with dataset.mol_name.
