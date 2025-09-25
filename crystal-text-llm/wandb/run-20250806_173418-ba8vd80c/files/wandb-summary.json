@@ -1,1 +1,0 @@
-{"_step":291,"epoch":10,"_runtime":1272,"train_loss_step":0.001093931496143341,"_timestamp":1.754517331221811e+09,"trainer/global_step":13570,"val_loss":0.24227701127529144,"val_acc":0.9563375115394592,"train_loss_epoch":0.03254203870892525,"train_acc_epoch":0.9923990964889526,"train_acc_step":1,"_wandb":{"runtime":1272}}
