@@ -122,6 +122,7 @@ class LocalQM9Dataset(QM9):
 # try 2 at local
 # from torch_geometric.data import Data, Dataset
 #from torch_geometric.utils import subgraph
+# this is the one that's used
 class EfficientLocalQM9(torch_geometric.data.Dataset):
     def __init__(self, root, transform=None, pre_transform=None, specific_file='small2_processed_qm9.pt'):
         super().__init__(root, transform, pre_transform)
@@ -136,11 +137,13 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
         self.data_list = torch.load(self.full_file_path, weights_only=False)
 
     def generate_data(self):
+        print('Should not be generating data! Your file was not found.')
         dataset = QM9(root=os.path.join(os.path.dirname(self.root), 'qm9'))
         dataset_len = len(dataset)
         some_graphs = []
         num_nodes_per_graph = 3
         start = time.time()
+        counter = 0
         for i, mol in enumerate(dataset):
             if counter > 500000:
                 break

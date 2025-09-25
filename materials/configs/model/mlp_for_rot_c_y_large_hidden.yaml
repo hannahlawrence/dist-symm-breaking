@@ -1,0 +1,9 @@
+name: "CustomMLP"
+model_args:
+  input_features: ${dataset.num_classes}
+  output_features: 2
+  hidden_features: 128  # Large capacity ablation
+  num_layers: 4
+  dropout: 0.1
+do_add: True
+add_to_input_features: 9 

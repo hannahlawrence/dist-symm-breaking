@@ -83,7 +83,6 @@ def get_fixed_quaternions():
 def get_transform_operator(dataset_cfg, return_g=False):
     """
     Returns a transformation operator function based on the dataset configuration.
-
     The transformation operator is a callable that takes a data sample and its index, and returns a transformed (alternatively, augmented) version of the data. The specific transformation depends on the dataset specified in `dataset_cfg`. We do not assume that the label is explicitly given to the transform operator! It takes precisely whatever the base_dataset gives it (which may or may not include the label already)
 
     Parameters:
@@ -210,7 +209,7 @@ def get_canonicalize_operator(dataset_cfg):
         if 'canonicalize_method' in dataset_cfg.augment_args:
             method = dataset_cfg.augment_args.canonicalize_method
         else:
-            method = 'closest'
+            method = 'PCA' #'PCA' #'closest'
         canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
     elif 'qm7' in dset_name:
         #TODO implement multiple equivariant options for this/align with the dipole moment?
@@ -250,7 +249,7 @@ def get_dataset(cfg, dataset_dir):
         if 'local' in dset_name:
             print('dataset_dir', dataset_dir)
             base_dataset = EfficientLocalQM9(root=dataset_dir, specific_file=dataset_cfg.specific_file)
-            print('done. now about to get means')
+            print(f'done. base_dataset has length {len(base_dataset)}. loaded from {dataset_cfg.specific_file}. now about to get means')
             means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
             print('done')
         elif 'atomic' in dset_name:
@@ -761,7 +760,21 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     num_param = utils.count_parameters(model)
     print(f'Number of parameters in model: {num_param}')
 
-    
+    # Log parameter counts to wandb if enabled
+    if cfg.training.use_wandb:
+        wandb.log({
+            "model/num_parameters": num_param,
+            "model/num_parameters_millions": num_param / 1e6,
+            "model/model_name": cfg.model.name
+        })
+        if canon_model is not None:
+            wandb.log({
+                "model/num_canon_parameters": num_canon_param,
+                "model/num_canon_parameters_millions": num_canon_param / 1e6,
+                "model/total_parameters": num_param + num_canon_param,
+                "model/total_parameters_millions": (num_param + num_canon_param) / 1e6,
+                "model/canon_model_name": cfg.dataset.task_dependent_args.c_args.name
+            })
 
     # determine if it has trainable param, and input into the optimizer if so
 
@@ -890,7 +903,7 @@ def main(cfg):
         dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
         basic_model_functionality(dataloaders, cfg, save_dir, criterion=criterion, aux_criteria=aux_criteria)
-        print("classes", cfg.dataset.classes)
+        #print("classes", cfg.dataset.classes)
 
     # stop profiler
     libcudart.cudaProfilerStop()

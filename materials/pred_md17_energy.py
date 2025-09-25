@@ -26,7 +26,7 @@ else:
   device = torch.device('cpu')
 
 import os
-#data_dir = os.environ['DATA_DIR'] #'/data/NFS/potato/hanlaw' #
+#data_dir = os.environ['DATA_DIR']
 os.environ['CUDA_VISIBLE_DEVICES'] = "3"
 os.environ['CUDA_LAUNCH_BLOCKING'] = "1"
 import argparse

@@ -1,3 +1,4 @@
+from tkinter.constants import TRUE
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -1223,7 +1224,7 @@ def randomized_rotation_qm7(data, idx, fixed_quaternions):
 
 
 def center_coords(coords):
-    center = torch.sum(coords, 0) / 3
+    center = torch.sum(coords, 0) / coords.shape[0]
     centered_coords = coords - center.view(1,3)
     return centered_coords
 
@@ -1340,7 +1341,7 @@ def visualize_qm9_data(data, savename=None):
     else:
         view.show()
 
-def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False):    
+def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False, center=True):    
     
     # Extract the local subgraph
     mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
@@ -1375,11 +1376,15 @@ def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False):
         idx_to_use = data.idx 
     else:
         idx_to_use = idx_to_use
+    if center:
+        sub_pos = center_coords(data.pos[neighbor_nodes, :])
+    else:
+        sub_pos = data.pos[neighbor_nodes, :]
     sub_data = torch_geometric.data.Data(
         x=sub_x, 
         edge_index=sub_edge_index, 
         edge_attr=sub_edge_attr,
-        pos=data.pos[neighbor_nodes, :],
+        pos=sub_pos,
         z=data.z[neighbor_nodes],
         smiles=data.smiles,
         name=data.name,
@@ -1417,7 +1422,7 @@ def extract_neighborhood_graphs(data, k=5):
     return graphs
 
 
-def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbose=False):    
+def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbose=False, center=True):    
     
     # Extract the local subgraph
     mask = (data.edge_index[0] == node_idx) | (data.edge_index[1] == node_idx)
@@ -1452,11 +1457,15 @@ def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbo
         idx_to_use = data.idx 
     else:
         idx_to_use = idx_to_use
+    if center:
+        sub_pos = center_coords(data.pos[neighbor_nodes, :])
+    else:
+        sub_pos = data.pos[neighbor_nodes, :]
     sub_data = torch_geometric.data.Data(
         #x=sub_x, 
         edge_index=sub_edge_index, 
         #edge_attr=sub_edge_attr,
-        pos=data.pos[neighbor_nodes, :],
+        pos=sub_pos,
         z=data.z[neighbor_nodes],
         #smiles=data.smiles,
         #name=data.name,
@@ -1593,3 +1602,58 @@ def parse_qm7_xyz_to_data(filepath,canon=False,canon_method="dipole_inertia"):
     else:
         data = canonicalize_qm7(data, method=canon_method)
         return data
+
+
+import py3Dmol
+import math
+import base64
+from rdkit import Chem
+from io import BytesIO
+from PIL import Image
+import numpy as np
+import pickle
+import torch
+import os
+import utils
+import wandb
+from collections.abc import Mapping, Sequence
+
+def mol_with_offset(mol, offset):
+    """Return a new MOL block string with coordinates translated by offset."""
+    conf = mol.GetConformer()
+    for i in range(mol.GetNumAtoms()):
+        pos = conf.GetAtomPosition(i)
+        conf.SetAtomPosition(i, pos + Chem.rdGeometry.Point3D(*offset))
+    return Chem.MolToMolBlock(mol)
+    
+def visualize_qm9_data_grid(data_list, savename=None, grid_cols=8, spacing=5.0):
+    assert len(data_list) > 0, "data_list must contain at least one molecule"
+
+    grid_rows = math.ceil(len(data_list) / grid_cols)
+    width = 250 * grid_cols
+    height = 250 * grid_rows
+    view = py3Dmol.view(width=width, height=height)
+
+    for idx, data in enumerate(data_list):
+        mol = utils.to_rdkit_molecule(data)
+
+        row = idx // grid_cols
+        col = idx % grid_cols
+        offset = np.array([col * spacing, -row * spacing, 0.0])  # Negative row to go down visually
+
+        mol_block = mol_with_offset(mol, offset)
+        view.addModel(mol_block, "mol")
+        view.setStyle({'model': idx}, {"stick": {}, "sphere": {"scale": 0.3}})
+
+    view.zoomTo()
+    view.setBackgroundColor("white")
+
+    import time
+    time.sleep(10)
+
+    if savename is not None:
+        img_data = view.png()
+        image = Image.open(BytesIO(base64.b64decode(img_data)))
+        image.save(savename)
+    else:
+        view.show()

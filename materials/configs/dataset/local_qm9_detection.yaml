@@ -3,7 +3,7 @@ defaults:
 
 name: "local_qm9" # or md17
 directory_name: "qm9_local"
-specific_file: "all_qm9_3_neighborhoods_per_mol.pt" #"atomic_datasets_all_qm9_3_neighborhoods_per_mol.pt" #
+specific_file: "centered_ordinary_all_qm9_3_neighborhoods_per_mol.pt" #"all_qm9_3_neighborhoods_per_mol.pt" #"atomic_datasets_all_qm9_3_neighborhoods_per_mol.pt" #
 task: "detect_transform" # "regression"
 randomized_transform: False
 filter_mol: None
