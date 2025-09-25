@@ -400,29 +400,27 @@ def get_dataset(cfg, dataset_dir):
             # per component logging for dipole (would need to change for other tensors)
             if dataset_cfg.target == 'dipole':
                 aux_criteria = {
-                    'MAE_x': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[0].item()),
-                    'MAE_y': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[1].item()),
-                    'MAE_z': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])[2].item()),
-                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :])).item()),
+                    'MAE_x': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[0].item()),
+                    'MAE_y': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[1].item()),
+                    'MAE_z': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[2].item()),
+                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds)).item()),
                     'MAE_vector_norm': (lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item())
                 }
-                val = means[0]
-                formatted_means = ", ".join(f"{x:.2f}" for x in val)
-                val = stds[0]
-                formatted_stds = ", ".join(f"{x:.2f}" for x in val)
-                print('means', formatted_means)
-                print('stds', formatted_stds)
             elif dataset_cfg.target == 'alpha_tensor' or dataset_cfg.target == 'quadrupole':
                 # stored in xx,yy,zz,xy,xz,yz format
                 aux_criteria = {
-                    'MAE_xx': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[0].item()),
-                    'MAE_yy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[1].item()),
-                    'MAE_zz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[2].item()),
-                    'MAE_xy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[3].item()),
-                    'MAE_xz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[4].item()),
-                    'MAE_yz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)[5].item()),
-                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],from_irreps=True)).item()),
+                    'MAE_xx': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[0].item()),
+                    'MAE_yy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[1].item()),
+                    'MAE_zz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[2].item()),
+                    'MAE_xy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[3].item()),
+                    'MAE_xz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[4].item()),
+                    'MAE_yz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[5].item()),
+                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)).item()),
                     'MAE_tensor_norm': (lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs,outputs.device,to_irreps=False) - utils.get_e3nn_matrix(targets,targets.device,to_irreps=False), dim=1)).item())
+                }
+            elif dataset_cfg.target == 'alpha_iso' or dataset_cfg.target == 'alpha_aniso':
+                aux_criteria = {
+                    'MAE': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],target_type="alpha_iso").item())
                 }
 
         elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'MNIST' in dset_name or 'modelnet' in dset_name:

@@ -888,17 +888,37 @@ def qm9_regression_mae(outputs, targets, means, stds, normalize=True):
     return torch.mean(mae_per_batch, 0)
 
 
-def qm7_regression_mae(outputs, targets, means, stds, from_irreps=False):
-    # just making this a new function, for now are not normalized
-    if not from_irreps:
-        unnorm_outputs = outputs
-        unnorm_targets = targets
-    else:
-        unnorm_outputs = get_e3nn_matrix(outputs, outputs.device, to_irreps=False)
-        unnorm_targets = get_e3nn_matrix(targets, targets.device, to_irreps=False)
+def qm7_regression_mae(outputs, targets, means, stds, from_irreps=False, target_type="dipole"):
+    """
+    Computes MAE for QM7 regression, unnormalizing outputs first.
+    
+    Args:
+        outputs: network predictions (normalized)
+        targets: true labels (normalized)
+        means, stds: mean and std used for normalization
+        from_irreps: whether outputs/targets are in e3nn irreps
+        target_type: one of "alpha_iso", "alpha_aniso", "dipole", "alpha_tensor", "quadrupole"
+    Returns:
+        mae: mean absolute error
+    """
+    # Convert from irreps if needed
+    means = means.to(outputs.device)
+    stds = stds.to(outputs.device)
+    if from_irreps:
+        outputs = get_e3nn_matrix(outputs, outputs.device, to_irreps=False)
+        targets = get_e3nn_matrix(targets, targets.device, to_irreps=False)
+
+    # Unnormalize
+    if target_type in ["alpha_iso", "alpha_aniso"]:
+        unnorm_outputs = outputs * stds + means
+        unnorm_targets = targets * stds + means
+    else:  # vectors/tensors
+        unnorm_outputs = outputs * stds  # stds is a scalar for vector/tensor targets
+        unnorm_targets = targets * stds
 
     mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
     return torch.mean(mae_per_batch, 0)
+
 
 def is_rotation_matrix(R: torch.Tensor, atol=1e-5) -> bool:
     """
@@ -1241,39 +1261,39 @@ def get_qm9_atomic_means_stds(qm9dataset, target="All"):
 
 def get_qm7_means_stds(qm7dataset, target="dipole"):
     """
-    Computes mean and std for a specified tensor target in the QM7 dataset.
-    
-    Args:
-        qm7dataset (list of Data): List of torch_geometric.data.Data objects.
-        target (str): One of "alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", or "quadrupole".
-        
-    Returns:
-        mean (torch.Tensor): Mean per component.
-        std (torch.Tensor): Std per component.
+    Computes mean and std for a specified target in QM7 dataset.
+    - Scalars: per-component mean/std.
+    - Vectors/tensors: scalar norm mean/std for equivariant-safe scaling.
     """
     if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
         raise ValueError(f"Unsupported target: {target}")
 
-    # Collect all target values
-    target_list = []
+    values = []
 
     for data in qm7dataset:
         val = getattr(data, target)
 
-        if val.dim() == 0:  # scalar, shape ()
-            val = val.unsqueeze(0)
-        elif val.dim() == 2 and val.shape[0] == 1:  # (1, D)
-            val = val.squeeze(0)  # Make it (D,)
-        # otherwise assume val is already 1D
+        if target in ["dipole", "alpha_tensor", "quadrupole"]:
+            # Flatten tensor/vector to 1D
+            val_flat = val.view(-1)
+            # Compute norm as scalar
+            val_scalar = val_flat.norm()
+            values.append(val_scalar)
+        else:
+            # Scalar target: keep as is
+            if val.dim() == 0:
+                val = val.unsqueeze(0)
+            elif val.dim() == 2 and val.shape[0] == 1:
+                val = val.squeeze(0)
+            values.append(val)
 
-        target_list.append(val)
+    all_values = torch.stack(values, dim=0)  # Shape: (N,) for vector/tensor, (N,D) for scalars
 
-    target_tensor = torch.stack(target_list, dim=0)  # Shape: (N, D)
-    
-    mean = target_tensor.mean(dim=0,keepdim=True)
-    std = target_tensor.std(dim=0,keepdim=True)
+    mean = all_values.mean(dim=0, keepdim=True)
+    std = all_values.std(dim=0, keepdim=True)
 
     return mean, std
+
 
 
 def get_md17_means_stds(md17dataset):
@@ -1320,19 +1340,42 @@ def get_label_from_qm9_element_atomic(data, means, stds, target="All"):
         label = (data.y[:, prop_idx] - means[0, :]) / stds[0, :]
     return data, label
 
-def get_label_from_qm7_element(data, means, stds, target="dipole",to_irreps=False):
+def get_label_from_qm7_element(data, means, stds, target="dipole", to_irreps=False):
+    """
+    Returns the target label for QM7 data with equivariant-safe normalization.
+    
+    Args:
+        data: a torch_geometric.data.Data object
+        means, stds: mean and std computed from the dataset
+        target: "alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"
+        to_irreps: whether to convert tensors to e3nn irreps
+    Returns:
+        data, label: the original data and normalized label
+    """
     if target not in ["alpha_iso", "alpha_aniso", "alpha_tensor", "dipole", "quadrupole"]:
         raise ValueError(f"Unsupported target: {target}")
-    val = getattr(data,target)
-    # normalization needs to happen after canonicalization, not implementing for now 
-    # need to convert to irreps for symemtric tensors
-    if to_irreps and target in ["alpha_tensor", "quadrupole"]:
-        # need to convert label to irreps
-        # def get_e3nn_matrix(tensor, dev,to_irreps=True)
-        label = get_e3nn_matrix(val[0,:],data.pos.device,to_irreps=True)
+
+    val = getattr(data, target)
+
+    # Scalars: scale normally
+    if target in ["alpha_iso", "alpha_aniso"]:
+        label = (val - means) / stds
+        label = label[0,:]
+
+    # Tensors or vectors
     else:
-        label = val[0,:]#= (val[0,:]-means[0,:])/stds[0,:]
+        # Flatten if needed
+        val_flat = val.view(-1)
+        
+        # Apply equivariant-safe scaling: divide by scalar std
+        label = val_flat / stds  # stds is a scalar for vector/tensor targets
+
+        # Convert to irreps if requested
+        if to_irreps and target in ["alpha_tensor", "quadrupole"]:
+            label = get_e3nn_matrix(label, data.pos.device, to_irreps=True)
+
     return data, label
+
 
 def get_label_from_md17_element(data, means, stds):
     label = (data.energy - means) / stds
