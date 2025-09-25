@@ -66,6 +66,7 @@ Note that the train- and test-time augmentations can be toggled on or off, as sh
 As before, one can turn augmentation on/off in the same way. 
 ```python main.py --config-name=mnist_classification ++save_dir=ignore```
 
+To run the group averaged model, use the config ```mnist_classification_c4_av```.
 
 ### Task-Independent Detection Metric
 
@@ -86,6 +87,8 @@ As before, one can turn augmentation on/off in the same way.
 Note that the model can be changed, as shown below. Using the qm9_atomic dataset, we are using anderson splits, the property can be changed by changing dataset.target.
 
 ```python main.py --config-name=qm9_regression model=e3convnet ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=False ++dataset.augment_args.test=False ++dataset.name='qm9_atomic' +dataset.split_args.split_type='anderson' ++dataset.target='U0' ++save_dir=ignore```
+
+To run the e3nn model, add ```model=e3convnet```. To run the so3 group averaged model, change the config name to ```qm9_regression_so3_ave```.
 
 ### Task-Independent Detection Metric
 
@@ -110,7 +113,8 @@ Data is based on the QM7b dataset, taken from this paper that calculated respons
 
 ### Regression 
 ```python main.py --config-name=qm7_regression ++training.use_wandb=True model=graphormer ++training.epochs=500 +save_dir=ignore ```
-Note for e3convnet, there is a separate config in the model folder you must use titled e3convnet_qm7
+
+Note for e3convnet, there is a separate config in the model folder you must use titled e3convnet_qm7. Change the irreps_out argument of this model depending if you are predicting a scalar or a higher order property. To use the group averaged model, change the config_name to ```qm7_regression_so3_ave.yaml```. Depending on if the output is a scalar or not, change the argument of model_args.output_is_vector: False for the group averaged model.
 
 ### Task-Independent Detection Metric
 ```python main.py --config-name=qm7_detection ++save_dir=ignore```
