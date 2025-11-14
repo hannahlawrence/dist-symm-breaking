@@ -123,7 +123,7 @@ Note that we use the ordinary QM9 dataset from torch geometric for this experime
 
 ### Task-Dependent Prediction Metric
 
-```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ## Local QM9
 
@@ -149,6 +149,10 @@ Note for e3convnet, there is a separate config in the model folder you must use 
 
 ### Task-Dependent Detection Metric
 ```python main.py --config-name=qm7_task_detection ++save_dir=ignore```
+
+### Task-Dependent Prediction Metric
+
+```python main.py --config-name=qm7_task_direct ++dataset.augment_args.do_augment=False ++save_dir=ignore```
 
 ## QM7b response properties
 
