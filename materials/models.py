@@ -1398,7 +1398,7 @@ class Graphormer3D(nn.Module):
 
 
 class Graphormer3D_SO3Ave(Graphormer3D):
-    def __init__(self, num_inputs_without_pos, num_outputs, n_rotations: int = 10, output_is_vector: bool = False):
+    def __init__(self, num_inputs_without_pos, num_outputs, n_rotations: int = 10, output_is_vector: bool = False, **kwargs):
         """
         Wraps a Graphormer3D model and applies SO(3) frame averaging at inference time.
 
@@ -1407,7 +1407,7 @@ class Graphormer3D_SO3Ave(Graphormer3D):
             n_rotations (int): Number of random SO(3) rotations to average over.
             output_is_vector (bool): If True, treats the output as a 3D vector and rotates it back before averaging.
         """
-        super().__init__(num_inputs_without_pos=num_inputs_without_pos, num_outputs=num_outputs)
+        super().__init__(num_inputs_without_pos=num_inputs_without_pos, num_outputs=num_outputs, **kwargs)
         self.n_rotations = n_rotations
         self.output_is_vector = output_is_vector
 

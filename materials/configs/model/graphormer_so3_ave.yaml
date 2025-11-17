@@ -6,3 +6,13 @@ model_args:
   num_outputs: ${dataset.num_classes}
   n_rotations: 5 # Number of random rotations to sample
   output_is_vector: False # actually fix this in the configs
+  embed_dim: 128
+  ffn_embed_dim: 128
+  attention_heads: 32
+  input_dropout: 0.0
+  dropout: 0.1
+  attention_dropout: 0.1
+  activation_dropout: 0.0
+  blocks: 4
+  layers: 8
+  num_kernel: 32

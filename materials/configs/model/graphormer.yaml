@@ -4,3 +4,13 @@ name: "Graphormer3D"
 model_args:
   num_inputs_without_pos: ${dataset.num_inputs_without_pos}
   num_outputs: ${dataset.num_classes}
+  embed_dim: 128
+  ffn_embed_dim: 128
+  attention_heads: 32
+  input_dropout: 0.0
+  dropout: 0.1
+  attention_dropout: 0.1
+  activation_dropout: 0.0
+  blocks: 4
+  layers: 8
+  num_kernel: 32
