@@ -1,0 +1,11 @@
+name: "SimpleCNN"
+
+model_args:
+  num_classes: ${dataset.num_classes}
+  conv1_channels: 32
+  conv2_channels: 64
+  fc_hidden_dim: 128
+
+
+
+

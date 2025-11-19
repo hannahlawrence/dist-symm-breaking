@@ -10,7 +10,7 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch_geometric.datasets import QM9, MD17, ModelNet
-from datasets import QM9AtomicPyG
+# QM9AtomicPyG is now handled through DATASET_REGISTRY
 # OC20 dataset, note you need to install fairchem
 import torch_geometric
 from torch_geometric.data import Batch
@@ -27,7 +27,7 @@ import torch_geometric.transforms as T
 
 import utils 
 import models
-from datasets import MetaPairDetectionDataset,MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset, QM7TensorDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaPairDetectionDataset,MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset, QM7TensorDataset, CosmoBenchDataset, DATASET_REGISTRY #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
@@ -68,17 +68,7 @@ else:
 
 data_dir = os.environ['DATA_DIR']
 
-def get_fixed_quaternions():
-    # load fixed quaternions if already computed, otherwise generate and save them
-    fixed_quaternions_file_name = os.path.join(data_dir, 'fixed_quaternions.pkl')
-    if os.path.exists(fixed_quaternions_file_name):
-        with open(fixed_quaternions_file_name, 'rb') as f:
-            fixed_quaternions = pickle.load(f)
-    else:
-        fixed_quaternions = utils.generate_many_random_quaternions(627983) #130831)
-        with open(fixed_quaternions_file_name, 'wb') as f:
-            pickle.dump(fixed_quaternions, f)   
-    return fixed_quaternions
+# get_fixed_quaternions moved to utils.py
 
 def get_transform_operator(dataset_cfg, return_g=False):
     """
@@ -92,33 +82,20 @@ def get_transform_operator(dataset_cfg, return_g=False):
         Callable or None: A function (data, idx) -> transformed_data, or None if the dataset is unrecognized or not yet supported (e.g., for 'swissroll').
 
     Notes:
-        - For QM9, MD17, and OC20 datasets, returns either a randomized or memoized rotation using fixed quaternions.
-        - For ToyCircle dataset, returns a lambda applying a random scaling to the first element.
-        - For SwissRoll dataset, returns None (transform not implemented).
+        - For MD17 and OC20 datasets, returns either a randomized or memoized rotation using fixed quaternions.
+        - For MNIST dataset, returns a rotation transform.
+        - For other datasets, operators are defined in the dataset classes themselves.
     """
-    fixed_quaternions = get_fixed_quaternions() 
+    fixed_quaternions = utils.get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20' or dset_name == 'modelnet':
+    # Prefer dataset class static operator if available on the constructed dataset
+    if dset_name == 'md17' or dset_name == 'oc20':
         ### TODO MD17 forces and energies should be equivariant
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions, return_g=return_g))
         else:
             transform_operator = (lambda data, idx: utils.memoized_rotation(data, idx, fixed_quaternions))
-    # TODO implement rotation version for QM7, here we have vectors and rank 2 tensors!!!
-    ### maybe would be best to just rotate everything for consistency and then we don't have to worry
-    ### about passing in the target???
-    elif 'qm7' in dset_name:
-        if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
-            transform_operator = (lambda data, idx: utils.randomized_rotation_qm7(data, idx, fixed_quaternions))
-        else:
-            transform_operator = (lambda data, idx: utils.memoized_rotation_qm7(data, idx, fixed_quaternions))
-    elif 'toycircle' in dset_name:
-        transform_operator = (lambda data, idx: (np.random.rand() * data[0], data[1])) #, data[1]))
-    elif 'swissroll' in dset_name:
-        # data is batch x 3
-        transform_operator = (lambda data, idx: utils.transform_swiss_roll(data, idx))
-    elif 'MNIST' in dset_name:
-        transform_operator = (lambda data, idx: (transforms.functional.rotate(data[0], random.choice([0, 90, 180, 270])), data[1]))
+    # MNIST now uses dataset class transform_operator, so no fallback needed
     return transform_operator
 
 def get_label_operator(dataset_cfg, base_dataset, transform_operator=None):
@@ -135,53 +112,47 @@ def get_label_operator(dataset_cfg, base_dataset, transform_operator=None):
         transform_operator (operator): only used for the predict_g task
 
     Returns:
-        Callable: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label). If detectiont ask, label_operator is None!
+        Callable or None: A labeling function that takes a dataset element (and possibly an index) - whatever is included in the dataset object - and returns a tuple (data, label). If detection task, label_operator is None!
 
     Notes:
-        - For QM9 and MD17 datasets, the label is normalized using dataset-specific mean and std values.
+        - For detection tasks, always returns None regardless of dataset class implementation
+        - For other tasks, first checks if dataset class has label_operator method, then falls back to task-specific logic
+        - For MD17 dataset, the label is normalized using dataset-specific mean and std values.
         - For OC20, the label operator may depend on both the data and its index.
-        - For ToyCircle and SwissRoll datasets, the label is extracted from the data using utility functions.
+        - For MNIST dataset, returns the data as-is.
     """
     dset_name = dataset_cfg.name 
+    
+    # For detection tasks, always return None regardless of dataset class implementation
     if dataset_cfg.task == 'detect_transform':
         return None
+    
+    # Check if base_dataset class has a label_operator method
+    base_cls = base_dataset.__class__
+    if hasattr(base_cls, 'label_operator') and callable(getattr(base_cls, 'label_operator')):
+        print(f"Using dataset class {base_cls.__name__} label_operator method")
+        return (lambda data: base_cls.label_operator(data, dataset_cfg, base_dataset, transform_operator))
+    
+    # Fallback to task-specific logic
+    print(f"Base class {base_cls.__name__} does not have label_operator defined, using fallback function")
     
     if dataset_cfg.task == 'predict_g':
         transform_return_g_operator = get_transform_operator(dataset_cfg, return_g=True)
         label_operator = (lambda data: utils.get_label_g_from_gx(data, transform_return_g_operator))
         return label_operator 
     
-    if 'qm9' in dset_name:
-        if 'atomic' in dset_name:
-            means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
-            label_operator = (lambda data: utils.get_label_from_qm9_element_atomic(data, means, stds, target = dataset_cfg.target))
-        else:
-            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
-            label_operator = (lambda data: utils.get_label_from_qm9_element(data, means, stds,target = dataset_cfg.target))
-    elif 'qm7' in dset_name:
-        # the means and stds are not used for QM7, but we need to pass them in for consistency
-        means, stds = utils.get_qm7_means_stds(base_dataset,dataset_cfg.target)
-        if dataset_cfg.target in ['alpha_tensor', 'quadrupole']:
-            # need to convert label to irreps for higher order tensors
-            label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target,to_irreps=True))
-        else:
-            label_operator = (lambda data: utils.get_label_from_qm7_element(data, means, stds,target = dataset_cfg.target,to_irreps=False))
-            # label operator
-    elif dset_name == 'md17':
+    if dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
-    elif dset_name == 'modelnet':
-        label_operator = (lambda data: utils.get_label_from_modelnet_element(data))
     elif dset_name == 'oc20':
         ### TODO: fix this, implementation is currently hacky
         #means, stds = utils.get_oc20_means_stds(base_dataset)
         label_operator = (lambda data, idx: utils.get_label_from_oc20_element(data, idx))
-    elif 'toycircle' in dset_name:
-        label_operator = (lambda data: utils.get_label_from_toy_circle_element(data)) # TODO: fix this to be consistent, include idx
-    elif 'swissroll' in dset_name:
-        label_operator = (lambda data: utils.get_label_from_swiss_roll_element(data))
     elif 'MNIST' in dset_name:
         label_operator = (lambda data: (data[0], data[1]))
+    else:
+        # Default fallback for other datasets
+        label_operator = (lambda data: (data, None))
 
     return label_operator
 
@@ -203,115 +174,94 @@ def get_canonicalize_operator(dataset_cfg):
         is not supported for the given dataset.
 
     Notes:
-        - For QM9, molecules are canonicalized using a method such as 'closest' (default).
-        - For ToyCircle, the canonicalization method defaults to 'unit' unless specified otherwise.
-        - For SwissRoll, canonicalization is supported and may use a specified method.
         - For MD17 and OC20 datasets, canonicalization is not currently implemented (returns None).
+        - For MNIST dataset, canonicalization is not implemented (returns None).
+        - For other datasets, operators are defined in the dataset classes themselves.
     """
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or 'modelnet' in dset_name: 
-        if 'canonicalize_method' in dataset_cfg.augment_args:
-            method = dataset_cfg.augment_args.canonicalize_method
-        else:
-            method = 'PCA' #'PCA' #'closest'
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_molecule(data, method=method))
-    elif 'qm7' in dset_name:
-        #TODO implement multiple equivariant options for this/align with the dipole moment?
-        if 'canonicalize_method' in dataset_cfg.augment_args:
-            method = dataset_cfg.augment_args.canonicalize_method
-        else:
-            method = 'closest'
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_qm7(data, method=method))
-    elif dset_name == 'md17':
+    # If the dataset class provides a static canonicalize_operator, prefer it when building transform_list
+    if dset_name == 'md17':
         canonicalize_operator = None    
     elif dset_name == 'oc20':
         canonicalize_operator = None
-    elif dset_name == 'toycircle':
-        if 'canonicalize_method' in dataset_cfg.augment_args:
-            method = dataset_cfg.augment_args.canonicalize_method
-        else:
-            method = 'unit'
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_toy_circle(data, method=method))
-    elif dset_name == 'swissroll':
-        if 'canonicalize_method' in dataset_cfg.augment_args:
-            method = dataset_cfg.augment_args.canonicalize_method
-        canonicalize_operator = (lambda data, idx: utils.canonicalize_swiss_roll(data, idx, method=method))
     else:
         canonicalize_operator = None # not implemented for MNIST
     return canonicalize_operator
 
 def get_dataset(cfg, dataset_dir):
+    """
+    Simplified dataset creation using the dataset registry pattern.
+    
+    This function now uses the DATASET_REGISTRY to automatically handle
+    dataset creation, loss functions, and auxiliary criteria based on the
+    dataset name, eliminating the need for large if/elif chains.
+    """
+    from datasets import DATASET_REGISTRY
+    
     dataset_cfg = cfg.dataset
     dset_name = dataset_cfg.name 
     dset_task = dataset_cfg.task
     detection_args = dataset_cfg.detection_args
     augment_args = dataset_cfg.augment_args
 
-    transform_operator = get_transform_operator(dataset_cfg)
+    # Get dataset configuration from registry
+    dataset_config = DATASET_REGISTRY.get(dset_name)
+    if not dataset_config:
+        raise ValueError(f"Unknown dataset: {dset_name}. Available datasets: {list(DATASET_REGISTRY.keys())}")
 
-    if 'qm9' in dset_name: 
-        if 'local' in dset_name:
-            print('dataset_dir', dataset_dir)
-            base_dataset = EfficientLocalQM9(root=dataset_dir, specific_file=dataset_cfg.specific_file)
-            print(f'done. base_dataset has length {len(base_dataset)}. loaded from {dataset_cfg.specific_file}. now about to get means')
-            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
-            print('done')
-        elif 'atomic' in dset_name:
-            p = Path(dataset_dir)
-            dataset_dir = p.with_name(p.name + '_atomic')
-            os.makedirs(dataset_dir, exist_ok=True)
-            base_dataset = QM9AtomicPyG(root_dir=dataset_dir)
-            means, stds = utils.get_qm9_atomic_means_stds(base_dataset,dataset_cfg.target)
-        else:
-            base_dataset = QM9(root=dataset_dir)
-            means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
-    elif dset_name == 'modelnet':
-        # mol_name ="40" or "10"  samplesize = 1024
-        transform = T.Compose([
-                T.NormalizeScale(),        
-                T.SamplePoints(dataset_cfg.num_sample_points, include_normals=False),      
-            ])
-        base_dataset = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
-        print(len(base_dataset))
-    elif 'qm7' in dset_name:
-        base_dataset = QM7TensorDataset(file_dir=dataset_dir,filter_polar = dataset_cfg.filter_polar)
-        means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
-        # TODO do we need to standardize? not sure
-    elif dset_name == 'md17':
-        base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
-    elif dset_name == 'oc20':
-        from fairchem.core.datasets import LmdbDataset
-        base_dataset = LmdbDataset({'src':dataset_dir+'/s2ef/200k/train/'})
-    elif dset_name == 'toycircle':
-        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
-    elif dset_name == 'swissroll':
-        base_dataset = SwissRollDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, prob=cfg.dataset.prob, z_relate_to_xy=cfg.dataset.z_relate_to_xy, max_r=cfg.dataset.max_r, regen=cfg.dataset.regen)
-    elif dset_name == 'MNIST':
-        mnist_transform = transforms.Compose([
-            transforms.ToTensor(),
-            transforms.Normalize((0.1307,), (0.3081,))  # mean and std for MNIST
-        ])
-        base_dataset = torchvision.datasets.MNIST(root=dataset_dir, train=True, download=True, transform=mnist_transform) # split up the training set, it is fine for a simple example
-
+    # Create base dataset using the registry
+    base_dataset, means, stds = dataset_config.create_dataset(dataset_dir, cfg)
     print('length of base dataset: ', len(base_dataset))
 
-    label_operator = get_label_operator(dataset_cfg, base_dataset, transform_operator=transform_operator)
-    canonicalize_operator = get_canonicalize_operator(dataset_cfg)
-        
-    # if dataset_cfg.task == 'detect_transform': # not sure if this is needed? try commenting out
-    #     label_operator = None
+    # Set dataset_cfg on base_dataset if it's a BaseDataset instance
+    from datasets import BaseDataset, QM9Base
+    if isinstance(base_dataset, BaseDataset):
+        base_dataset.dataset_cfg = dataset_cfg
+        base_dataset.name = dataset_cfg.name
 
+    # Print dataset statistics if available
+    dataset_config.print_dataset_stats(means, stds, dataset_cfg)
+
+    # Prefer dataset-provided instance operators when available; otherwise fall back
+    base_cls = type(base_dataset)
+
+    # transform operator
+    if hasattr(base_dataset, 'transform_operator') and callable(getattr(base_dataset, 'transform_operator')):
+        transform_operator = base_dataset.transform_operator
+    else:
+        print(f"Base dataset {base_cls.__name__} does not have transform_operator defined, using fallback function")
+        transform_operator = get_transform_operator(dataset_cfg)
+
+    # label operator - get instance method or use get_label_operator for consistency
+    # For detect_transform tasks, label_operator should be None
+    if dataset_cfg.task == 'detect_transform':
+        label_operator = None
+    elif hasattr(base_dataset, 'label_operator') and callable(getattr(base_dataset, 'label_operator')):
+        label_operator = base_dataset.label_operator
+    else:
+        label_operator = get_label_operator(dataset_cfg, base_dataset, transform_operator=transform_operator)
+
+    # canonicalize operator
+    if hasattr(base_dataset, 'canonicalize_operator') and callable(getattr(base_dataset, 'canonicalize_operator')):
+        canonicalize_operator = base_dataset.canonicalize_operator
+    else:
+        print(f"Base dataset {base_cls.__name__} does not have canonicalize_operator defined, using fallback function")
+        canonicalize_operator = get_canonicalize_operator(dataset_cfg)
+
+    # Get split function from dataset config
+    split_function = dataset_config.get_split_function(dset_name, dataset_cfg)
+    
     # get train/test indices
-    # is this the difference?? 
-    if 'qm9' in dset_name and 'local' not in dset_name and 'anderson' in dataset_cfg.split_args.split_type:
+    if split_function == 'anderson':
         absolute_train_indices, absolute_val_indices, absolute_test_indices = get_train_test_val_qm9_anderson_splits(dataset_dir, len(base_dataset), random_state=cfg.training.split_seed)
     else:
         full_train_indices, absolute_test_indices = get_train_test_inds(len(base_dataset), dataset_cfg, random_state=cfg.training.split_seed)
-
         # furthermore split train into train/validation
         absolute_train_indices, absolute_val_indices = get_validation_inds(len(full_train_indices), full_train_indices=full_train_indices, dataset_cfg=dataset_cfg, random_state=cfg.training.split_seed)
 
     absolute_inds = {'train': absolute_train_indices, 'val': absolute_val_indices, 'test': absolute_test_indices}
+    
+    # Handle augmentation
     if augment_args.do_augment:
         transform_list = []
         transform_first = getattr(augment_args, 'transform_first', False)
@@ -352,86 +302,30 @@ def get_dataset(cfg, dataset_dir):
                     exclude_indices=exclude
                 )
     else:
-        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator) #base_dataset 
+        processed_dataset = MetaAugmentedDataset(base_dataset, transform_list=[], label_operator=label_operator)
 
+    # Handle task-specific dataset wrapping
     if dataset_cfg.task == 'detect_transform':
         transformed_class_balance = detection_args.transformed_class_balance 
         dataset = MetaDetectionDataset(processed_dataset, transform_operator, transformed_class_balance=transformed_class_balance)
     elif dataset_cfg.task == 'task_dependent':
         task_dependent_args = dataset_cfg.task_dependent_args
         if task_dependent_args.binary_detection:
-            dataset = MetaPairDetectionDataset(processed_dataset,  mismatched_pair_balance=task_dependent_args.mismatched_pair_balance)
+            dataset = MetaPairDetectionDataset(processed_dataset, mismatched_pair_balance=task_dependent_args.mismatched_pair_balance)
         else:
             dataset = processed_dataset
     else:
-        dataset = processed_dataset # also used for task_dependent but not binary (predict y(x) from c(x))
+        dataset = processed_dataset
 
+    # Get criterion and aux_criteria from dataset config
     if dset_task == 'detect_transform' or (dset_task == 'task_dependent' and (dataset_cfg.task_dependent_args.binary_detection or ('modelnet' in dset_name))):
         criterion = nn.CrossEntropyLoss()
         aux_criteria = {'accuracy': utils.classification_loss}
         if dset_task == 'task_dependent' and ('modelnet' in dset_name):
-            aux_criteria = {
-    'accuracy': (lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0)),
-    **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
-        100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
-        if (targets == label).sum().item() > 0 else 0.0)
-       for label in range(dataset_cfg.num_classes)}
-}  
-        # TODO: add per_class acc for binary detection
+            aux_criteria = dataset_config.get_aux_criteria(dset_task, dataset_cfg, means, stds)
     else:
-        criterion = nn.MSELoss() # could make this smarter for group elements in the future
-        if 'qm9' in dset_name: 
-            # for predict_g task, still ok to track entrywise error via MAE! 
-            if dset_task == 'predict_g':
-                angle_loss = (lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=False))
-                if 'angle_loss' in dataset_cfg and dataset_cfg.angle_loss:
-                    criterion = angle_loss
-                aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means=None, stds=None, normalize=False)), 'rot_angle': (lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=True))}
-            else:
-                aux_criteria = {'MAE': (lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :]))}
-            val = means[0]
-            formatted_means = ", ".join(f"{x:.2f}" for x in val)
-            val = stds[0]
-            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
-            print('means', formatted_means)
-            print('stds', formatted_stds)
-        elif 'qm7' in dset_name:
-            # per component logging for dipole (would need to change for other tensors)
-            if dataset_cfg.target == 'dipole':
-                aux_criteria = {
-                    'MAE_x': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[0].item()),
-                    'MAE_y': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[1].item()),
-                    'MAE_z': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[2].item()),
-                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds)).item()),
-                    'MAE_vector_norm': (lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item())
-                }
-            elif dataset_cfg.target == 'alpha_tensor' or dataset_cfg.target == 'quadrupole':
-                # stored in xx,yy,zz,xy,xz,yz format
-                aux_criteria = {
-                    'MAE_xx': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[0].item()),
-                    'MAE_yy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[1].item()),
-                    'MAE_zz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[2].item()),
-                    'MAE_xy': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[3].item()),
-                    'MAE_xz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[4].item()),
-                    'MAE_yz': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)[5].item()),
-                    'MAE_mean_component': (lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds,from_irreps=True)).item()),
-                    'MAE_tensor_norm': (lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs,outputs.device,to_irreps=False) - utils.get_e3nn_matrix(targets,targets.device,to_irreps=False), dim=1)).item())
-                }
-            elif dataset_cfg.target == 'alpha_iso' or dataset_cfg.target == 'alpha_aniso':
-                aux_criteria = {
-                    'MAE': (lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :],target_type="alpha_iso").item())
-                }
-
-        elif 'toycircle' in dset_name or 'swissroll' in dset_name or 'MNIST' in dset_name or 'modelnet' in dset_name:
-            criterion = nn.CrossEntropyLoss()
-            aux_criteria = {'accuracy': (lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0)))}
-            if dataset_cfg.task == 'classification':
-                aux_criteria = {
-    'accuracy': (lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0)),
-    **{f'accuracy_per_class_{label}': (lambda outputs, targets, label=label: 
-        100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
-        if (targets == label).sum().item() > 0 else 0.0)
-       for label in range(dataset_cfg.num_classes)}}
+        criterion = dataset_config.get_criterion(dset_task, dataset_cfg, means, stds)
+        aux_criteria = dataset_config.get_aux_criteria(dset_task, dataset_cfg, means, stds)
 
     return dataset, criterion, aux_criteria, absolute_inds, label_operator
 
@@ -462,6 +356,9 @@ def check_splits(train_indices, val_indices, test_indices, verbose=True):
 
     # Check total length
     total_length = len(train_indices) + len(val_indices) + len(test_indices)
+    print(f'Length of train split: {len(train_indices)}')
+    print(f'Length of val split: {len(val_indices)}')
+    print(f'Length of test split: {len(test_indices)}')
     print(f'Total length: {total_length}')
 
     print("✅ Splits are valid: No overlaps and correct total size.")
@@ -472,7 +369,7 @@ def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
     if dataset_cfg.split_args.use_full_dataset:
         train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop, random_state=random_state) 
     else:
-        # @elyssa, switching this ordering for backwards compatability with split args config not having use_predefined_splits field?
+        # switching this ordering for backwards compatability with split args config not having use_predefined_splits field?
         if "use_predefined_splits" in dataset_cfg.split_args and dataset_cfg.split_args.use_predefined_splits:
             test_indices_df = pd.read_csv(dataset_cfg.split_args.test_indices, header=None)
             test_indices = test_indices_df[0].tolist()
@@ -761,11 +658,13 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
         primitive_cfg = omegaconf.OmegaConf.to_container(
             cfg, resolve=True, throw_on_missing=True
         )
+        wandb_mode = getattr(cfg.training, 'wandb_mode', 'online')
         wandb.init(project='dist-symm-breaking',
         name=save_dir,
         tags=[cfg.dataset.name, cfg.dataset.task],
         group=cfg.dataset.name,
-        config=primitive_cfg)
+        config=primitive_cfg,
+        mode=wandb_mode)
 
     if cfg.dataset.name == 'toycircle':
         train_viz_function = utils.plot_decision_boundary
@@ -937,8 +836,12 @@ def main(cfg):
 
         dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
 
+        print('Have loaded dataloaders')
+
         basic_model_functionality(dataloaders, cfg, save_dir, criterion=criterion, aux_criteria=aux_criteria)
         #print("classes", cfg.dataset.classes)
+
+        breakpoint()
 
     # stop profiler
     libcudart.cudaProfilerStop()

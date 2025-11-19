@@ -1,0 +1,14 @@
+use_full_dataset: False 
+subset_size: 1000  # Use only 1000 samples from CosmoBench
+train_prop: 0.8    # 80% for training
+test_prop: 0.2     # 20% for testing
+validation_args: 
+  do_cross_validation: False
+  num_folds: 3
+  val_prop: 0.25   # 25% of training set for validation
+
+
+
+
+
+

@@ -504,7 +504,7 @@ class TransformerForModelNet(nn.Module):
         data: Data object containing 'pos' field, shape [batch_size, num_sample_points, 3]
         """
         # directly use position data, no need to preprocess
-        pos_feats, mask = preprocess(data, dataset_type='modelnet') # [batch_size, num_sample_points, 3]
+        pos_feats, mask = preprocess(data, dataset_type='cosmobench') # [batch_size, num_sample_points, 3]
         if self.use_all_encoding:
             x = self.pos_embedding(pos_feats) + self.all_encoding  # broadcast to batch dimension
         else:
@@ -1787,22 +1787,22 @@ def graphormer_base_architecture(args):
 # Step 2: Define a simple neural network
 class SimpleCNN(nn.Module):
     # can also use for direct prediction
-    def __init__(self, num_classes=10): #, augment=False):
+    def __init__(self, num_classes=10, conv1_channels=32, conv2_channels=64, fc_hidden_dim=128): #, augment=False):
         super(SimpleCNN, self).__init__()
         self.conv_net = nn.Sequential(
-            nn.Conv2d(1, 32, kernel_size=3, padding=1),  # 28x28 → 28x28
+            nn.Conv2d(1, conv1_channels, kernel_size=3, padding=1),  # 28x28 → 28x28
             nn.ReLU(),
             nn.MaxPool2d(2),                             # 28x28 → 14x14
 
-            nn.Conv2d(32, 64, kernel_size=3, padding=1), # 14x14 → 14x14
+            nn.Conv2d(conv1_channels, conv2_channels, kernel_size=3, padding=1), # 14x14 → 14x14
             nn.ReLU(),
             nn.MaxPool2d(2)                              # 14x14 → 7x7
         )
         self.fc = nn.Sequential(
             nn.Flatten(),
-            nn.Linear(64 * 7 * 7, 128),
+            nn.Linear(conv2_channels * 7 * 7, fc_hidden_dim),
             nn.ReLU(),
-            nn.Linear(128, 10)
+            nn.Linear(fc_hidden_dim, num_classes)
         )
         # self.augment = augment
         # self.rotations = [0, 90, 180, 270]
@@ -1813,6 +1813,66 @@ class SimpleCNN(nn.Module):
         x = self.conv_net(x)
         x = self.fc(x)
         return x
+
+class VisionTransformer(nn.Module):
+    """
+    Simple Vision Transformer for MNIST images.
+    Splits 28x28 image into patches and processes with transformer.
+    """
+    def __init__(self, image_size=28, patch_size=7, hidden_dim=128, num_heads=4, num_layers=4, output_dim=10):
+        super().__init__()
+        self.image_size = image_size
+        self.patch_size = patch_size
+        self.num_patches = (image_size // patch_size) ** 2  # 4x4 = 16 patches for 28x28 with patch_size=7
+        
+        # Patch embedding: each patch is patch_size*patch_size pixels
+        self.patch_embedding = nn.Linear(patch_size * patch_size, hidden_dim)
+        
+        # Positional embedding
+        self.pos_embedding = nn.Parameter(torch.randn(1, self.num_patches, hidden_dim))
+        
+        # Transformer encoder
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim,
+            nhead=num_heads,
+            dim_feedforward=hidden_dim * 4,
+            batch_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        
+        # Classification head
+        self.classifier = nn.Linear(hidden_dim, output_dim)
+        
+    def forward(self, x, **kwargs):
+        """
+        x: [batch_size, 1, 28, 28] for MNIST
+        """
+        # If x is a tuple (image, label), extract image
+        if isinstance(x, tuple):
+            x = x[0]
+        
+        batch_size = x.shape[0]
+        
+        # Split into patches: [batch_size, 1, 28, 28] -> [batch_size, 16, 7*7]
+        # unfold on spatial dimensions (2 and 3), then flatten channel and patch dimensions
+        patches = x.unfold(2, self.patch_size, self.patch_size).unfold(3, self.patch_size, self.patch_size)
+        # patches shape: [batch_size, channels, num_patches_h, num_patches_w, patch_size, patch_size]
+        patches = patches.contiguous().view(batch_size, self.num_patches, -1)
+        
+        # Embed patches
+        x = self.patch_embedding(patches)  # [batch_size, num_patches, hidden_dim]
+        
+        # Add positional embedding
+        x = x + self.pos_embedding
+        
+        # Apply transformer
+        x = self.transformer(x)  # [batch_size, num_patches, hidden_dim]
+        
+        # Global average pooling over patches
+        x = x.mean(dim=1)  # [batch_size, hidden_dim]
+        
+        # Classification
+        return self.classifier(x)  # [batch_size, output_dim]
 
 class GroupAveragedSimpleCNN(SimpleCNN):
     def __init__(self, num_classes=10, group='C4'):

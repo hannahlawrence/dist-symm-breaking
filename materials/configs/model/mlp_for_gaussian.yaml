@@ -1,0 +1,7 @@
+name: "NN_swiss_roll"  # Reuse the same MLP architecture
+
+model_args:
+  in_dim: ${dataset.dim}  # Must match dataset.num_inputs (and dataset.dim)
+  hidden_dim: 256
+  output_dim: 2  # Binary classification for detection task
+

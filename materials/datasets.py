@@ -8,12 +8,12 @@ from torch_geometric.loader import DataLoader
 from torch.utils.data import Dataset
 from torch_geometric.nn import GCNConv, global_mean_pool, MessagePassing
 from torch_geometric.utils import add_self_loops, degree
-from torch.utils.data import Dataset
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
 import utils
+import models
 from utils import rotate_molecule, generate_random_quaternion, canonicalize_molecule, generate_many_random_quaternions#, normalize_outputs, unnormalize_outputs
 import copy
 import random
@@ -23,94 +23,226 @@ import e3tools
 import matplotlib.pyplot as plt
 from torch_geometric.transforms import SamplePoints
 from torch_geometric.nn import knn_graph
+from abc import ABC, abstractmethod
+import pickle
 
-
-
-from typing import Optional, Callable
+from typing import Optional, Callable, Any, Tuple, Dict
 from glob import glob
 
-class RotatedQM9Dataset(QM9):
-    def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
-        super().__init__(root)
-        self.split = split
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class RotatedQM9Dataset(QM9):
+#     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
+#         super().__init__(root)
+#         self.split = split
 
-        #self.data, self.slices = self.processed_paths()
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
+#         #self.data, self.slices = self.processed_paths()
+#         self.apply_random_rot_frac = apply_random_rot_frac
+#         print('RANDOM ROT: ', self.apply_random_rot_frac)
 
-        # generate random quaternions up here
-        ds_len = super().__len__
-        self.quaternions = quaternions 
-        self.quat_ids = quat_ids
+#         # generate random quaternions up here
+#         ds_len = super().__len__
+#         self.quaternions = quaternions 
+#         self.quat_ids = quat_ids
 
 
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx):
+#         data = super().__getitem__(idx)
 
-        if self.apply_random_rot_frac > 0:
-          if torch.rand(1)[0] < self.apply_random_rot_frac:
-            data = rotate_molecule(data, generate_random_quaternion())
+#         if self.apply_random_rot_frac > 0:
+#           if torch.rand(1)[0] < self.apply_random_rot_frac:
+#             data = rotate_molecule(data, generate_random_quaternion())
 
-        quaternion = self.quaternions[idx] #generate_random_quaternion()
-        rotated_data = rotate_molecule(data, quaternion)
-        #print('quaternion shape at generation', quaternion.shape)
-        rotated_data.quaternion = torch.tensor(quaternion, dtype=torch.float32).reshape(1,4)
-        if self.quat_ids is not None:
-          rotated_data.quat_id = self.quat_ids[idx]
-          label = rotated_data.quat_id
-        else:
-          label = rotated_data.quaternion
+#         quaternion = self.quaternions[idx] #generate_random_quaternion()
+#         rotated_data = rotate_molecule(data, quaternion)
+#         #print('quaternion shape at generation', quaternion.shape)
+#         rotated_data.quaternion = torch.tensor(quaternion, dtype=torch.float32).reshape(1,4)
+#         if self.quat_ids is not None:
+#           rotated_data.quat_id = self.quat_ids[idx]
+#           label = rotated_data.quat_id
+#         else:
+#           label = rotated_data.quaternion
 
-        return rotated_data
+#         return rotated_data
     
-class RotatedModelNetDataset(ModelNet):
-    def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
-        super().__init__(root)
-        self.split = split
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class RotatedModelNetDataset(ModelNet):
+#     def __init__(self, root, quaternions, split="train", apply_random_rot_frac=False, quat_ids=None):
+#         super().__init__(root)
+#         self.split = split
 
-        #self.data, self.slices = self.processed_paths()
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
+#         #self.data, self.slices = self.processed_paths()
+#         self.apply_random_rot_frac = apply_random_rot_frac
+#         print('RANDOM ROT: ', self.apply_random_rot_frac)
 
-        # generate random quaternions up here
-        ds_len = super().__len__
-        self.quaternions = quaternions 
-        self.quat_ids = quat_ids
+#         # generate random quaternions up here
+#         ds_len = super().__len__
+#         self.quaternions = quaternions 
+#         self.quat_ids = quat_ids
 
 
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx):
+#         data = super().__getitem__(idx)
 
-        if self.apply_random_rot_frac > 0:
-          if torch.rand(1)[0] < self.apply_random_rot_frac:
-            data = rotate_molecule(data, generate_random_quaternion())
+#         if self.apply_random_rot_frac > 0:
+#           if torch.rand(1)[0] < self.apply_random_rot_frac:
+#             data = rotate_molecule(data, generate_random_quaternion())
 
-        quaternion = self.quaternions[idx] #generate_random_quaternion()
-        rotated_data = rotate_molecule(data, quaternion)
-        #print('quaternion shape at generation', quaternion.shape)
-        rotated_data.quaternion = torch.tensor(quaternion, dtype=torch.float32).reshape(1,4)
-        if self.quat_ids is not None:
-          rotated_data.quat_id = self.quat_ids[idx]
-          label = rotated_data.quat_id
-        else:
-          label = rotated_data.quaternion
+#         quaternion = self.quaternions[idx] #generate_random_quaternion()
+#         rotated_data = rotate_molecule(data, quaternion)
+#         #print('quaternion shape at generation', quaternion.shape)
+#         rotated_data.quaternion = torch.tensor(quaternion, dtype=torch.float32).reshape(1,4)
+#         if self.quat_ids is not None:
+#           rotated_data.quat_id = self.quat_ids[idx]
+#           label = rotated_data.quat_id
+#         else:
+#           label = rotated_data.quaternion
 
-        return rotated_data
+#         return rotated_data
     
 
 
 
-class LocalQM9Dataset(QM9):
-    # try 1 at local dataset - too slow?
-    def __init__(self, root):
-        super().__init__(root)
+# BaseDataset interface to host optional static operator hooks.
+# Datasets can implement these static methods to provide
+# canonicalize, label, and transform operators without changing
+# their existing __len__/__getitem__ behaviors.
+# 
+# Note: Inherits from Dataset (not just ABC) to ensure proper PyTorch DataLoader
+# collation behavior, especially for scalar labels. The ABC abstract methods
+# still enforce the interface contract.
+class BaseDataset(torch.utils.data.Dataset): #, ABC):
+    """
+    Base dataset class that defines the interface for all datasets.
+    
+    Each dataset should implement the required methods and can optionally
+    override the static operator methods for dataset-specific behavior.
+    
+    CRITICAL: Order of Operations in MetaAugmentedDataset
+    ====================================================
+    When datasets are wrapped by MetaAugmentedDataset, the operators are called
+    in a specific order that is FUNDAMENTAL to the system's design:
+    
+    1. transform_operator() - Applied FIRST (canonicalization, rotation, etc.)
+    2. label_operator()    - Applied LAST (extract labels from transformed data)
+    
+    This order ensures:
+    - Labels are invariant to transformations (rotation shouldn't change energy labels)
+    - Consistent data processing pipeline across all datasets
+    - Predictable behavior for augmentation and canonicalization
+    
+    Also, note that for the use case of randomly augmenting some of the dataset before running a non-detection task, the transform_operator needs to work both before and after the label_operator has been applied. (for the detection task, the label_operator is set to None)
 
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx) 
-        num_nodes = data.x.shape[0]
-        node_idx = int(torch.randint(num_nodes, (1,)))
-        sub_data = utils.get_neighborhood_data(data, node_idx)
-        return sub_data
+    The order is: Raw Data → Transforms → Label Extraction → (data, label)
+    """
+    
+    def __init__(self, dataset_cfg=None, **kwargs):
+        """
+        Initialize the dataset with configuration.
+        
+        Args:
+            dataset_cfg: Configuration object containing dataset-specific parameters (optional)
+            **kwargs: Additional dataset-specific arguments
+        """
+        self.dataset_cfg = dataset_cfg
+        if dataset_cfg is not None:
+            self.name = dataset_cfg.name
+        else:
+            self.name = None
+        
+    #@abstractmethod
+    def __len__(self) -> int:
+        """Return the number of samples in the dataset."""
+        pass
+    
+    #@abstractmethod
+    def __getitem__(self, idx: int) -> Any:
+        """Return a sample from the dataset."""
+        pass
+    
+    def canonicalize_operator(self, data: Any, idx: int) -> Any:
+        """
+        Canonicalization operator - applied FIRST in the processing pipeline.
+        
+        This operator standardizes the orientation/position of data samples
+        (e.g., canonicalizing molecule orientations, point cloud alignments).
+        Applied before any other transforms to ensure consistent data representation.
+        
+        Args:
+            data: Input data sample
+            idx: Sample index
+            
+        Returns:
+            Canonicalized data sample
+        """
+        pass
+        #return data
+    
+    def label_operator(self, data: Any) -> Tuple[Any, Any]:
+        """
+        Label operator - applied LAST in the processing pipeline.
+        
+        This operator extracts labels from the FINAL transformed data.
+        Applied after all transforms (canonicalization, rotation, etc.) to ensure
+        labels are computed from the processed data, not the original raw data.
+        
+        Args:
+            data: Input data sample (already transformed by canonicalize/transform operators)
+            
+        Returns:
+            Tuple of (data, label) where data is the final transformed sample
+        """
+        pass
+        # if isinstance(data, tuple) and len(data) == 2:
+        #     return data  # Already has (data, label) format
+        # else:
+        #     # Assume data is the label itself for simple cases
+        #     return data, data
+    
+    def transform_operator(self, data: Any, idx: int) -> Any:
+        """
+        Transform operator - applied AFTER canonicalization but BEFORE label extraction.
+        
+        This operator applies data augmentation transforms (e.g., rotation, scaling)
+        to the canonicalized data. Applied after canonicalization to ensure
+        consistent augmentation from a standardized starting point.
+        
+        Args:
+            data: Input data sample (already canonicalized)
+            idx: Sample index
+            
+        Returns:
+            Transformed data sample (ready for label extraction)
+        """
+        pass
+    #return data
+
+
+# UNUSED CLASS - Commented out as it's never used in main.py (replaced by EfficientLocalQM9)
+# class LocalQM9Dataset(QM9, BaseDataset):
+#     # try 1 at local dataset - too slow?
+#     def __init__(self, root):
+#         super().__init__(root)
+
+#     def __getitem__(self, idx):
+#         data = super().__getitem__(idx) 
+#         num_nodes = data.x.shape[0]
+#         node_idx = int(torch.randint(num_nodes, (1,)))
+#         sub_data = utils.get_neighborhood_data(data, node_idx)
+#         return sub_data
+
+#     @staticmethod
+#     def canonicalize_operator(data, idx, dataset_cfg):
+#         return data
+
+#     @staticmethod
+#     def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+#         if isinstance(data, (list, tuple)) and len(data) == 2:
+#             return data
+#         return data, None
+
+#     @staticmethod
+#     def transform_operator(data, idx, dataset_cfg):
+#         return data
     
 # TODO:
 # class LocalModelNetDataset(ModelNet):
@@ -123,7 +255,7 @@ class LocalQM9Dataset(QM9):
 # from torch_geometric.data import Data, Dataset
 #from torch_geometric.utils import subgraph
 # this is the one that's used
-class EfficientLocalQM9(torch_geometric.data.Dataset):
+class EfficientLocalQM9(torch_geometric.data.Dataset, BaseDataset):
     def __init__(self, root, transform=None, pre_transform=None, specific_file='small2_processed_qm9.pt'):
         super().__init__(root, transform, pre_transform)
         print(f'loading from {specific_file}')
@@ -166,8 +298,26 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
 
     def get(self, idx):
         return self.data_list[idx]
+
+    @staticmethod
+    def canonicalize_operator(data, idx, dataset_cfg):
+        method = getattr(dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return utils.canonicalize_molecule(data, method=method)
+
+    @staticmethod
+    def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return data, None
+
+    @staticmethod
+    def transform_operator(data, idx, dataset_cfg):
+        fixed_quats = utils.get_fixed_quaternions()
+        if getattr(dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, fixed_quats)
+        return utils.memoized_rotation(data, idx, fixed_quats)
     
-class QM7TensorDataset(torch_geometric.data.Dataset):
+class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
     """
     Data from QM7b https://www.nature.com/articles/s41597-019-0157-8/tables/2 CCSD level.
     Loads data directly from .xyz files into list.  
@@ -188,6 +338,9 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
             pass
         self.data_list = [utils.parse_qm7_xyz_to_data(f) for f in self.files]
         self.transform = transform
+        
+        # Compute fixed quaternions once
+        self.fixed_quats = utils.get_fixed_quaternions()
 
     def __len__(self):
         return len(self.data_list)
@@ -195,7 +348,9 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
     ### add edge index here 
     def add_edge_index(self, data):
         import e3tools
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        # batch should be None for individual graphs (it's set by DataLoader during batching)
+        batch = getattr(data, 'batch', None)
+        data.edge_index = e3tools.radius_graph(data.pos, 5.0, batch)
     
     def __getitem__(self, idx):
         """
@@ -214,8 +369,84 @@ class QM7TensorDataset(torch_geometric.data.Dataset):
         
         return sample
 
-class ModelNetDataset(Dataset):
+    def canonicalize_operator(self, data, idx):
+        method = getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'closest')
+        return utils.canonicalize_qm7(data, method=method)
+
+    def label_operator(self, data):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return data, None
+
+    def transform_operator(self, data, idx):
+        if getattr(self.dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation_qm7(data, idx, self.fixed_quats)
+        return utils.memoized_rotation_qm7(data, idx, self.fixed_quats)
+
+class QM9Base(BaseDataset):
+    """
+    Base class providing shared operator methods for QM9 dataset variants.
+    Contains canonicalize_operator, transform_operator, and label_operator
+    that are common to all QM9 dataset implementations.
+    """
+    
+    def initialize_qm9_operators(self, base_dataset_for_stats=None, target='All'):
+        """
+        Initialize expensive operations once for QM9 datasets.
+        This should be called after dataset_cfg is set.
+        
+        Args:
+            base_dataset_for_stats: Dataset instance to compute statistics from
+            target: Target property name
+        """
+        if base_dataset_for_stats is None:
+            base_dataset_for_stats = self
+        
+        # Determine if this is an atomic dataset
+        is_atomic = self.dataset_cfg is not None and 'atomic' in self.dataset_cfg.name
+        
+        # Compute means/stds once
+        if is_atomic:
+            self.means, self.stds = utils.get_qm9_atomic_means_stds(base_dataset_for_stats, target)
+        else:
+            self.means, self.stds = utils.get_qm9_means_stds(base_dataset_for_stats, target)
+        
+        # Compute fixed quaternions once
+        self.fixed_quats = utils.get_fixed_quaternions()
+    
+    def canonicalize_operator(self, data, idx):
+        """Canonicalize QM9 molecule using PCA method."""
+        method = getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return utils.canonicalize_molecule(data, method=method)
+    
+    def transform_operator(self, data, idx):
+        """Apply rotation transform to QM9 molecule using fixed quaternions."""
+        if getattr(self.dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, self.fixed_quats)
+        return utils.memoized_rotation(data, idx, self.fixed_quats)
+    
+    def label_operator(self, data):
+        """
+        Label operator for QM9 datasets.
+        Automatically determines whether to use atomic or standard QM9 functions
+        based on the dataset name in dataset_cfg.
+        """
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        
+        # Determine if this is an atomic dataset
+        dset_name = self.dataset_cfg.name
+        is_atomic = 'atomic' in dset_name
+        
+        # Extract/normalize label using cached means/stds
+        if is_atomic:
+            return utils.get_label_from_qm9_element_atomic(data, self.means, self.stds, target=self.dataset_cfg.target)
+        else:
+            return utils.get_label_from_qm9_element(data, self.means, self.stds, target=self.dataset_cfg.target)
+
+class ModelNetDataset(BaseDataset):
     def __init__(self, root, name='40', transform=None, classes=-1):
+        super().__init__()
         self.root = root
         self.name = name
         self.transform = transform
@@ -229,24 +460,113 @@ class ModelNetDataset(Dataset):
             self.data = self.base_dataset[indices]
         else:
             self.data = self.base_dataset
+        
+        # Compute fixed quaternions once
+        self.fixed_quats = utils.get_fixed_quaternions()
      
     def __len__(self):
         return len(self.data)
         
     def __getitem__(self, idx):
         data = self.data[idx]
-
         return data
-    
-class QM9AtomicPyG(torch.utils.data.Dataset):
-    """QM9 dataset in PyTorch Geometric format."""
 
-    def __init__(self, root_dir, start_index = None, end_index = None,transform: Optional[Callable] = None):
+    def canonicalize_operator(self, data, idx):
+        method = getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return canonicalize_molecule(data, method=method)
+
+    def label_operator(self, data):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return data, None
+
+    def transform_operator(self, data, idx):
+        if getattr(self.dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, self.fixed_quats)
+        return utils.memoized_rotation(data, idx, self.fixed_quats)
+    
+class QM9AtomicPyG(QM9Base):
+    """QM9 dataset in PyTorch Geometric format - with MRO inheritance."""
+
+    def __init__(self, root_dir, dataset_cfg, target, start_index=None, end_index=None, transform: Optional[Callable] = None):
+        super(QM9AtomicPyG, self).__init__(dataset_cfg=dataset_cfg)
+        self.dataset = QM9Atomic(root_dir, start_index, end_index, check_with_rdkit=False)
+        self.transform = transform
+        self.root_dir = root_dir
+        self.included_idxs, self.excluded_idxs = self.remove_uncharacterized()
+        
+        # Initialize operators with cached expensive computations
+        self.initialize_qm9_operators(base_dataset_for_stats=self, target=target)
+    
+    def __len__(self):
+        return len(self.dataset)
+    
+    @staticmethod
+    def reorder_properties(prop_dict):
+        target_names = [
+            "mu", "alpha", "homo", "lumo", "gap", "r2", "zpve",
+            "U0", "U", "H", "G", "Cv",
+            "U0_atom", "U_atom", "H_atom", "G_atom", "A", "B", "C",
+        ]
+
+        name_to_key = {
+            "U0": "u0", "U": "u298", "H": "h298", "G": "g298", "Cv": "cv",
+            "U0_atom": "u0_atom", "U_atom": "u298_atom", "H_atom": "h298_atom", "G_atom": "g298_atom",
+            "A": "A", "B": "B", "C": "C",
+            "mu": "mu", "alpha": "alpha", "homo": "homo", "lumo": "lumo",
+            "gap": "gap", "r2": "r2", "zpve": "zpve"
+        }
+
+        values = []
+        for name in target_names:
+            key = name_to_key[name]
+            if key not in prop_dict:
+                raise KeyError(f"Missing key '{key}' for target '{name}' in property dictionary.")
+            values.append(prop_dict[key])
+
+        return torch.as_tensor(values, dtype=torch.float32)
+    
+    def remove_uncharacterized(self):
+        included_idxs, excluded_idxs = utils.remove_uncharacterized_molecules(self.root_dir)
+        return included_idxs, excluded_idxs
+
+    def add_edge_index(self, data):
+        import e3tools
+        # batch should be None for individual graphs (it's set by DataLoader during batching)
+        batch = getattr(data, 'batch', None)
+        data.edge_index = e3tools.radius_graph(data.pos, 5.0, batch)
+
+    def __getitem__(self, idx):
+        sample = self.dataset[idx]
+        sample = torch_geometric.data.Data(
+            pos=torch.as_tensor(sample["nodes"]["positions"], dtype=torch.float32),
+            z=torch.as_tensor(sample["nodes"]["species"], dtype=torch.long),
+            y=self.reorder_properties(sample['properties']).unsqueeze(0)
+        )
+        
+        self.add_edge_index(sample) 
+        if self.transform:
+            sample = self.transform(sample)
+        return sample
+
+class QM9AtomicPyG_allinone(torch.utils.data.Dataset):
+    """
+    QM9 dataset in PyTorch Geometric format - FLAT VERSION with no inheritance chain.
+    This version has everything inline to test MRO overhead hypothesis.
+    """
+
+    def __init__(self, root_dir, start_index = None, end_index = None,transform: Optional[Callable] = None, dataset_cfg: Optional = None):
         super(QM9AtomicPyG, self).__init__()
         self.dataset = QM9Atomic(root_dir, start_index, end_index, check_with_rdkit=False)
         self.transform = transform
         self.root_dir = root_dir
         self.included_idxs, self.excluded_idxs = self.remove_uncharacterized()
+        # No BaseDataset init, no dataset_cfg, no name
+
+        # does this still work???
+        # FIX THIS!!
+        means, stds = utils.get_qm9_atomic_means_stds(self.dataset, 'All')
+        self.means, self.stds = means, stds
 
     def __len__(self):
         return len(self.dataset)
@@ -284,7 +604,9 @@ class QM9AtomicPyG(torch.utils.data.Dataset):
     ### add edge index here 
     def add_edge_index(self, data):
         import e3tools
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        # batch should be None for individual graphs (it's set by DataLoader during batching)
+        batch = getattr(data, 'batch', None)
+        data.edge_index = e3tools.radius_graph(data.pos, 5.0, batch)
 
     def __getitem__(self, idx):
         sample = self.dataset[idx]
@@ -298,6 +620,53 @@ class QM9AtomicPyG(torch.utils.data.Dataset):
         if self.transform:
             sample = self.transform(sample)
         return sample
+    
+    # Inline static operator methods to avoid MRO lookups
+    @staticmethod
+    def canonicalize_operator(data, idx, dataset_cfg):
+        """Canonicalize QM9 molecule using PCA method."""
+        method = getattr(dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return utils.canonicalize_molecule(data, method=method)
+    
+    @staticmethod
+    def transform_operator(data, idx, dataset_cfg):
+        """Apply rotation transform to QM9 molecule using fixed quaternions."""
+        fixed_quats = utils.get_fixed_quaternions()
+        if getattr(dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, fixed_quats)
+        return utils.memoized_rotation(data, idx, fixed_quats)
+    
+    @staticmethod
+    def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+        """Label operator for QM9 atomic datasets."""
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        
+        # For atomic datasets - compute means/stds each time (no caching in flat version)
+        means, stds = utils.get_qm9_atomic_means_stds(base_dataset, dataset_cfg.target)
+        return utils.get_label_from_qm9_element_atomic(data, means, stds, target=dataset_cfg.target)
+
+class QM9Wrapper(torch_geometric.datasets.QM9, QM9Base):
+    """
+    Wrapper class for torch_geometric.datasets.QM9 that adds operator methods.
+    Inherits shared operators from QM9Base and implements QM9-specific label_operator.
+    """
+    
+    def __init__(self, root, dataset_cfg, target, transform=None, pre_transform=None, pre_filter=None):
+        torch_geometric.datasets.QM9.__init__(self, root, transform, pre_transform, pre_filter)
+        BaseDataset.__init__(self, dataset_cfg=dataset_cfg)
+        
+        # Initialize operators with cached expensive computations
+        self.initialize_qm9_operators(base_dataset_for_stats=self, target=target)
+
+    def __getitem__(self, idx: int) -> Any:
+        try:
+            return super().__getitem__(idx)
+        except Exception as e:
+            print(f"exception {e} at index {idx} with length {self.__len__}")
+    
+    # No need to override __getitem__ - QM9's implementation works correctly with Subset
+    # The MRO will correctly resolve to QM9.__getitem__ which handles indices properly
 
 class MetaDetectionDataset(torch.utils.data.Dataset):
     """
@@ -361,60 +730,61 @@ class MetaDetectionDataset(torch.utils.data.Dataset):
 
         return data, label
 
+# UNUSED CLASS - Commented out as it's never used in main.py
 # this should probably be incorporated into the MetaDetectionDataset class
 # but for now, it's separate
-class CanonicalizationMetaDetectionDataset(Dataset):
-    """
-    Binary classification dataset to detect whether (c(x), y) is a valid pair.
+# class CanonicalizationMetaDetectionDataset(Dataset):
+#     """
+#     Binary classification dataset to detect whether (c(x), y) is a valid pair.
 
-    For each sample, we either:
-    - Return a matching pair (c(x), y(x)) with label 0.
-    - Return a mismatched pair (c(x), y(x')) with label 1.
+#     For each sample, we either:
+#     - Return a matching pair (c(x), y(x)) with label 0.
+#     - Return a mismatched pair (c(x), y(x')) with label 1.
 
-    Args:
-        base_dataset (Dataset): Dataset returning (x, y) pairs.
-        equivariant_model (nn.Module): Model to compute canonicalized representation c(x).
-        mismatch_fraction (float): Fraction of samples that should be mismatched (label=1).
-    """
-    def __init__(self, base_dataset, equivariant_model, mismatch_fraction=0.5):
-        super().__init__()
-        self.base_dataset = base_dataset
-        self.equivariant_model = equivariant_model
-        self.mismatch_fraction = mismatch_fraction
+#     Args:
+#         base_dataset (Dataset): Dataset returning (x, y) pairs.
+#         equivariant_model (nn.Module): Model to compute canonicalized representation c(x).
+#         mismatch_fraction (float): Fraction of samples that should be mismatched (label=1).
+#     """
+#     def __init__(self, base_dataset, equivariant_model, mismatch_fraction=0.5):
+#         super().__init__()
+#         self.base_dataset = base_dataset
+#         self.equivariant_model = equivariant_model
+#         self.mismatch_fraction = mismatch_fraction
 
-        dataset_size = len(self.base_dataset)
-        num_mismatched = int(dataset_size * mismatch_fraction)
+#         dataset_size = len(self.base_dataset)
+#         num_mismatched = int(dataset_size * mismatch_fraction)
 
-        # Precompute mismatched indices
-        mismatched_inds = random.sample(range(dataset_size), num_mismatched)
-        self.mismatched_mask = torch.zeros(dataset_size, dtype=torch.bool)
-        self.mismatched_mask[mismatched_inds] = True
+#         # Precompute mismatched indices
+#         mismatched_inds = random.sample(range(dataset_size), num_mismatched)
+#         self.mismatched_mask = torch.zeros(dataset_size, dtype=torch.bool)
+#         self.mismatched_mask[mismatched_inds] = True
 
-    def __len__(self):
-        return len(self.base_dataset)
+#     def __len__(self):
+#         return len(self.base_dataset)
 
-    def __getitem__(self, idx):
-        x, y = self.base_dataset[idx]
-        c_x = self.equivariant_model(x)
+#     def __getitem__(self, idx):
+#         x, y = self.base_dataset[idx]
+#         c_x = self.equivariant_model(x)
 
-        if self.mismatched_mask[idx]:
-            # Pick a random different index for mismatched label
-            alt_idx = random.choice([i for i in range(len(self.base_dataset)) if i != idx])
-            _, y_alt = self.base_dataset[alt_idx]
-            y = y_alt
-            label = 1
-        else:
-            label = 0
+#         if self.mismatched_mask[idx]:
+#             # Pick a random different index for mismatched label
+#             alt_idx = random.choice([i for i in range(len(self.base_dataset)) if i != idx])
+#             _, y_alt = self.base_dataset[alt_idx]
+#             y = y_alt
+#             label = 1
+#         else:
+#             label = 0
 
-        # Concatenate c(x) and y for the classifier input
-        if isinstance(y, torch.Tensor):
-            pair = torch.cat([c_x, y], dim=-1)
-        else:
-            # Assume y is scalar or numpy; convert to tensor first
-            y_tensor = torch.tensor(y, dtype=c_x.dtype, device=c_x.device).unsqueeze(0)
-            pair = torch.cat([c_x, y_tensor], dim=-1)
+#         # Concatenate c(x) and y for the classifier input
+#         if isinstance(y, torch.Tensor):
+#             pair = torch.cat([c_x, y], dim=-1)
+#         else:
+#             # Assume y is scalar or numpy; convert to tensor first
+#             y_tensor = torch.tensor(y, dtype=c_x.dtype, device=c_x.device).unsqueeze(0)
+#             pair = torch.cat([c_x, y_tensor], dim=-1)
 
-        return pair, label
+#         return pair, label
 
     
 class MetaPairDetectionDataset(torch.utils.data.Dataset):
@@ -527,205 +897,241 @@ class MetaAugmentedDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx):
         data = self.base_dataset[idx]
 
+        # print('here in __getitem__ from MetaAugmentedDataset')
+        # print('    in MetaAugmentedDataset, data is of type: ', type(data), data)
+
         # changed order so that label_operator is last!
         for i, (transform_operator, _) in enumerate(self.transform_list):
             if self.transformed_masks[i][idx]:
                 data = transform_operator(data, idx)
+        
+        # print('    AFTER TRANSFORM_OPERATOR in MetaAugmentedDataset, data is of type: ', type(data), data)
+
+        # print(' in MetaAugmentedDataset, label_operator is of type: ', type(self.label_operator), self.label_operator)
 
         if self.label_operator is not None:
             data, label = self.label_operator(data)
             return data, label
         else:
-            return data
+            # Return (data, None) instead of just data to maintain consistent tuple format
+            # This ensures torch_geometric.loader.DataLoader returns [DataBatch, None] not just DataBatch
+            return data #, None
 
 
-class DetectRotatedQM9Dataset(QM9):
-    def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class DetectRotatedQM9Dataset(QM9):
+#     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
         
-        # fixed_transform: fix which datapoints are from "transformed" dataset and which stay original
-        # fixed_rotation: whenever a rotation happens, is it going to be the same rotation always for that datapoint, or drawn independently at each query time?
+#         # fixed_transform: fix which datapoints are from "transformed" dataset and which stay original
+#         # fixed_rotation: whenever a rotation happens, is it going to be the same rotation always for that datapoint, or drawn independently at each query time?
 
-        super().__init__(root)
-        self.split = split
+#         super().__init__(root)
+#         self.split = split
 
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
+#         self.apply_random_rot_frac = apply_random_rot_frac
+#         print('RANDOM ROT: ', self.apply_random_rot_frac)
 
-        self.transformed_class_balance = transformed_class_balance
+#         self.transformed_class_balance = transformed_class_balance
 
-        # generate random quaternions up here
-        ds_len = super().__len__
+#         # generate random quaternions up here
+#         ds_len = super().__len__
 
-        num_elts = ds_len()
+#         num_elts = ds_len()
 
-        if fixed_transform:
-            do_rotation = torch.rand(num_elts) < apply_random_rot_frac
-            self.do_rotation = do_rotation
-            transformed_mask = torch.rand(num_elts) < transformed_class_balance
-            self.transformed_mask = transformed_mask
-        else:
-            self.transformed_mask = None
-            self.do_rotation = None 
-        if fixed_rotation and fixed_quaternions is None:
-          fixed_quaternions = generate_many_random_quaternions(num_elts)
+#         if fixed_transform:
+#             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
+#             self.do_rotation = do_rotation
+#             transformed_mask = torch.rand(num_elts) < transformed_class_balance
+#             self.transformed_mask = transformed_mask
+#         else:
+#             self.transformed_mask = None
+#             self.do_rotation = None 
+#         if fixed_rotation and fixed_quaternions is None:
+#           fixed_quaternions = generate_many_random_quaternions(num_elts)
 
-        self.fixed_quaternions = fixed_quaternions
-        self.fixed_transform = fixed_transform 
-        self.fixed_rotation = fixed_rotation 
+#         self.fixed_quaternions = fixed_quaternions
+#         self.fixed_transform = fixed_transform 
+#         self.fixed_rotation = fixed_rotation 
 
-        self.canonicalize = canonicalize # before doing anything, canonicalize the data
+#         self.canonicalize = canonicalize # before doing anything, canonicalize the data
 
-        self.trivial_test = trivial_test
+#         self.trivial_test = trivial_test
 
 
-    def __getitem__(self, idx, verbose=False):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx, verbose=False):
+#         data = super().__getitem__(idx)
 
-        if self.canonicalize:
-            data = canonicalize_molecule(data)
+#         if self.canonicalize:
+#             data = canonicalize_molecule(data)
 
-        if self.fixed_transform:
-            in_transformed_set = self.transformed_mask[idx]
-            do_rotation = self.do_rotation[idx]
-        else:
-            in_transformed_set = (torch.rand(1) < self.transformed_class_balance)
-            do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
+#         if self.fixed_transform:
+#             in_transformed_set = self.transformed_mask[idx]
+#             do_rotation = self.do_rotation[idx]
+#         else:
+#             in_transformed_set = (torch.rand(1) < self.transformed_class_balance)
+#             do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
 
-        if in_transformed_set:
-            if do_rotation:
-                if self.fixed_rotation:
-                    rot_to_apply = self.fixed_quaternions[idx]
-                else:
-                    rot_to_apply = generate_random_quaternion()
-                new_data = rotate_molecule(data, rot_to_apply)
-                if self.trivial_test:
-                    new_data.pos = 100*torch.ones(data.pos.shape).to(data.pos.device)
-            label = 1
-        else:
-           new_data = data
-           label = 0
+#         if in_transformed_set:
+#             if do_rotation:
+#                 if self.fixed_rotation:
+#                     rot_to_apply = self.fixed_quaternions[idx]
+#                 else:
+#                     rot_to_apply = generate_random_quaternion()
+#                 new_data = rotate_molecule(data, rot_to_apply)
+#                 if self.trivial_test:
+#                     new_data.pos = 100*torch.ones(data.pos.shape).to(data.pos.device)
+#             label = 1
+#         else:
+#            new_data = data
+#            label = 0
 
-        return new_data, label
+#         return new_data, label
     
 
-class DetectRotatedModelNetDataset(ModelNet):
-    def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class DetectRotatedModelNetDataset(ModelNet):
+#     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=0, canonicalize=False, trivial_test=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
         
-        # fixed_transform: fix which datapoints are from "transformed" dataset and which stay original
-        # fixed_rotation: whenever a rotation happens, is it going to be the same rotation always for that datapoint, or drawn independently at each query time?
+#         # fixed_transform: fix which datapoints are from "transformed" dataset and which stay original
+#         # fixed_rotation: whenever a rotation happens, is it going to be the same rotation always for that datapoint, or drawn independently at each query time?
 
-        super().__init__(root)
-        self.split = split
+#         super().__init__(root)
+#         self.split = split
 
-        self.apply_random_rot_frac = apply_random_rot_frac
-        print('RANDOM ROT: ', self.apply_random_rot_frac)
+#         self.apply_random_rot_frac = apply_random_rot_frac
+#         print('RANDOM ROT: ', self.apply_random_rot_frac)
 
-        self.transformed_class_balance = transformed_class_balance
+#         self.transformed_class_balance = transformed_class_balance
 
-        # generate random quaternions up here
-        ds_len = super().__len__
+#         # generate random quaternions up here
+#         ds_len = super().__len__
 
-        num_elts = ds_len()
+#         num_elts = ds_len()
 
-        if fixed_transform:
-            do_rotation = torch.rand(num_elts) < apply_random_rot_frac
-            self.do_rotation = do_rotation
-            transformed_mask = torch.rand(num_elts) < transformed_class_balance
-            self.transformed_mask = transformed_mask
-        else:
-            self.transformed_mask = None
-            self.do_rotation = None 
-        if fixed_rotation and fixed_quaternions is None:
-          fixed_quaternions = generate_many_random_quaternions(num_elts)
+#         if fixed_transform:
+#             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
+#             self.do_rotation = do_rotation
+#             transformed_mask = torch.rand(num_elts) < transformed_class_balance
+#             self.transformed_mask = transformed_mask
+#         else:
+#             self.transformed_mask = None
+#             self.do_rotation = None 
+#         if fixed_rotation and fixed_quaternions is None:
+#           fixed_quaternions = generate_many_random_quaternions(num_elts)
 
-        self.fixed_quaternions = fixed_quaternions
-        self.fixed_transform = fixed_transform 
-        self.fixed_rotation = fixed_rotation 
+#         self.fixed_quaternions = fixed_quaternions
+#         self.fixed_transform = fixed_transform 
+#         self.fixed_rotation = fixed_rotation 
 
-        self.canonicalize = canonicalize # before doing anything, canonicalize the data
+#         self.canonicalize = canonicalize # before doing anything, canonicalize the data
 
-        self.trivial_test = trivial_test
+#         self.trivial_test = trivial_test
 
 
-    def __getitem__(self, idx, verbose=False):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx, verbose=False):
+#         data = super().__getitem__(idx)
 
-        if self.canonicalize:
-            data = canonicalize_molecule(data)
+#         if self.canonicalize:
+#             data = canonicalize_molecule(data)
 
-        if self.fixed_transform:
-            in_transformed_set = self.transformed_mask[idx]
-            do_rotation = self.do_rotation[idx]
-        else:
-            in_transformed_set = (torch.rand(1) < self.transformed_class_balance)
-            do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
+#         if self.fixed_transform:
+#             in_transformed_set = self.transformed_mask[idx]
+#             do_rotation = self.do_rotation[idx]
+#         else:
+#             in_transformed_set = (torch.rand(1) < self.transformed_class_balance)
+#             do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
 
-        if in_transformed_set:
-            if do_rotation:
-                if self.fixed_rotation:
-                    rot_to_apply = self.fixed_quaternions[idx]
-                else:
-                    rot_to_apply = generate_random_quaternion()
-                new_data = rotate_molecule(data, rot_to_apply)
-                if self.trivial_test:
-                    new_data.pos = 100*torch.ones(data.pos.shape).to(data.pos.device)
-            label = 1
-        else:
-           new_data = data
-           label = 0
+#         if in_transformed_set:
+#             if do_rotation:
+#                 if self.fixed_rotation:
+#                     rot_to_apply = self.fixed_quaternions[idx]
+#                 else:
+#                     rot_to_apply = generate_random_quaternion()
+#                 new_data = rotate_molecule(data, rot_to_apply)
+#                 if self.trivial_test:
+#                     new_data.pos = 100*torch.ones(data.pos.shape).to(data.pos.device)
+#             label = 1
+#         else:
+#            new_data = data
+#            label = 0
 
-        return new_data, label
+#         return new_data, label
     
-class AugmentedQM9Dataset(QM9):
-    def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
-        super().__init__(root)
-        self.split = split
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class AugmentedQM9Dataset(QM9, BaseDataset):
+#     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
+#         super().__init__(root)
+#         self.split = split
 
-        self.apply_random_rot_frac = apply_random_rot_frac
+#         self.apply_random_rot_frac = apply_random_rot_frac
 
-        # generate random quaternions up here
-        ds_len = super().__len__
-        num_elts = ds_len()
+#         # generate random quaternions up here
+#         ds_len = super().__len__
+#         num_elts = ds_len()
 
-        self.transformed_class_balance = transformed_class_balance
-        self.fixed_rotation = fixed_rotation
-        self.fixed_transform = fixed_transform
-        self.fixed_quaternions = fixed_quaternions
-        if fixed_rotation and self.fixed_quaternions is None:
-           self.fixed_quaternions = generate_many_random_quaternions(ds_len())
+#         self.transformed_class_balance = transformed_class_balance
+#         self.fixed_rotation = fixed_rotation
+#         self.fixed_transform = fixed_transform
+#         self.fixed_quaternions = fixed_quaternions
+#         if fixed_rotation and self.fixed_quaternions is None:
+#            self.fixed_quaternions = generate_many_random_quaternions(ds_len())
 
-        if self.fixed_transform:
-            do_rotation = torch.rand(num_elts) < apply_random_rot_frac
-            self.do_rotation = do_rotation
-        self.means = self.data.y.mean(dim=0, keepdim=True)
-        self.stds = self.data.y.std(dim=0, keepdim=True)
+#         if self.fixed_transform:
+#             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
+#             self.do_rotation = do_rotation
+#         self.means = self.data.y.mean(dim=0, keepdim=True)
+#         self.stds = self.data.y.std(dim=0, keepdim=True)
 
-    # def normalize(self, arr):
-    #     return normalize_outputs(arr, means=self.means, stds=self.stds)
+#     # def normalize(self, arr):
+#     #     return normalize_outputs(arr, means=self.means, stds=self.stds)
 
-    # def unnormalize(self, arr):
-    #     return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+#     # def unnormalize(self, arr):
+#     #     return unnormalize_outputs(arr, means=self.means, stds=self.stds)
 
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx):
+#         data = super().__getitem__(idx)
 
-        if self.fixed_transform:
-            do_rotation = self.do_rotation[idx]
-        else:
-            do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
+#         if self.fixed_transform:
+#             do_rotation = self.do_rotation[idx]
+#         else:
+#             do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
 
-        if do_rotation:
-            if self.fixed_rotation:
-                rot_to_apply = self.fixed_quaternions[idx]
-            else:
-                rot_to_apply = generate_random_quaternion()
-            data = rotate_molecule(data, rot_to_apply)
-        label = (data.y[0, 4:16] - self.means[0, 4:16]) / self.stds[0, 4:16]
-        return data, label
+#         if do_rotation:
+#             if self.fixed_rotation:
+#                 rot_to_apply = self.fixed_quaternions[idx]
+#             else:
+#                 rot_to_apply = generate_random_quaternion()
+#             data = rotate_molecule(data, rot_to_apply)
+#         label = (data.y[0, 4:16] - self.means[0, 4:16]) / self.stds[0, 4:16]
+#         return data, label
+
+#     # Optional operator hooks (dataset-specific)
+#     @staticmethod
+#     def canonicalize_operator(data, idx, dataset_cfg):
+#         if getattr(dataset_cfg.augment_args, 'canonicalize_method', None) is not None:
+#             method = dataset_cfg.augment_args.canonicalize_method
+#         else:
+#             method = 'PCA'
+#         return canonicalize_molecule(data, method=method)
+
+#     @staticmethod
+#     def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+#         # Pass-through; labels computed in __getitem__ for this dataset
+#         if isinstance(data, (list, tuple)) and len(data) == 2:
+#             return data
+#         return data, None
+
+#     @staticmethod
+#     def transform_operator(data, idx, dataset_cfg):
+#         # Use memoized/randomized rotations consistent with utils
+#         fixed_quats = utils.get_fixed_quaternions()
+#         if getattr(dataset_cfg, 'randomized_transform', False):
+#             return utils.randomized_rotation(data, idx, fixed_quats)
+#         return utils.memoized_rotation(data, idx, fixed_quats)
 
 
 # Classification task, without label change
-class AugmentedModelNetDataset(ModelNet):
+class AugmentedModelNetDataset(ModelNet, BaseDataset):
     def __init__(self, root, split="train", transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
         super().__init__(root)
         self.split = split
@@ -772,93 +1178,147 @@ class AugmentedModelNetDataset(ModelNet):
         label = data.y
         return data, label
 
+    @staticmethod
+    def canonicalize_operator(data, idx, dataset_cfg):
+        method = getattr(dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return canonicalize_molecule(data, method=method)
 
-class DetectRotatedMD17Dataset(MD17):
-    def __init__(self, root, molecule="aspirin", split="train", rotated_class_balance=0.5, apply_random_rot_frac=False, canonicalize=False):
-        super().__init__(root, name=molecule)
-        self.split = split
-        self.rotated_class_balance = rotated_class_balance
-        self.apply_random_rot_frac = apply_random_rot_frac
-        self.canonicalize = canonicalize
+    @staticmethod
+    def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return data, None
 
-        # Precompute the dataset with rotations during initialization
-        print('Initializing dataset...')
-        self.preprocessed_data = []
-        for idx in range(super().__len__()):
-            data = super().__getitem__(idx)
-            if self.canonicalize:
-                data = canonicalize_molecule(data)
+    @staticmethod
+    def transform_operator(data, idx, dataset_cfg):
+        fixed_quats = utils.get_fixed_quaternions()
+        if getattr(dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, fixed_quats)
+        return utils.memoized_rotation(data, idx, fixed_quats)
 
-            if torch.rand(1)[0] < self.rotated_class_balance:
-                if self.apply_random_rot_frac > 0 and torch.rand(1)[0] < self.apply_random_rot_frac:
-                    data = rotate_molecule(data, generate_random_quaternion())
-                    label = 1
-                else:
-                    label = 0
-            else:
-                label = 0
 
-            self.preprocessed_data.append((data, label))
-        print('Dataset initialized!')
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class DetectRotatedMD17Dataset(MD17, BaseDataset):
+#     def __init__(self, root, molecule="aspirin", split="train", rotated_class_balance=0.5, apply_random_rot_frac=False, canonicalize=False):
+#         super().__init__(root, name=molecule)
+#         self.split = split
+#         self.rotated_class_balance = rotated_class_balance
+#         self.apply_random_rot_frac = apply_random_rot_frac
+#         self.canonicalize = canonicalize
 
-    def __getitem__(self, idx):
-        return self.preprocessed_data[idx]
+#         # Precompute the dataset with rotations during initialization
+#         print('Initializing dataset...')
+#         self.preprocessed_data = []
+#         for idx in range(super().__len__()):
+#             data = super().__getitem__(idx)
+#             if self.canonicalize:
+#                 data = canonicalize_molecule(data)
 
-    def __len__(self):
-        return len(self.preprocessed_data)
+#             if torch.rand(1)[0] < self.rotated_class_balance:
+#                 if self.apply_random_rot_frac > 0 and torch.rand(1)[0] < self.apply_random_rot_frac:
+#                     data = rotate_molecule(data, generate_random_quaternion())
+#                     label = 1
+#                 else:
+#                     label = 0
+#             else:
+#                 label = 0
+
+#             self.preprocessed_data.append((data, label))
+#         print('Dataset initialized!')
+
+#     def __getitem__(self, idx):
+#         return self.preprocessed_data[idx]
+
+#     def __len__(self):
+#         return len(self.preprocessed_data)
+
+#     @staticmethod
+#     def canonicalize_operator(data, idx, dataset_cfg):
+#         return data  # not implemented
+
+#     @staticmethod
+#     def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+#         if isinstance(data, (list, tuple)) and len(data) == 2:
+#             return data
+#         return data, None
+
+#     @staticmethod
+#     def transform_operator(data, idx, dataset_cfg):
+#         fixed_quats = utils.get_fixed_quaternions()
+#         if getattr(dataset_cfg, 'randomized_transform', False):
+#             return utils.randomized_rotation(data, idx, fixed_quats)
+#         return utils.memoized_rotation(data, idx, fixed_quats)
     
-class AugmentedMD17Dataset(MD17):
-    def __init__(self, root, split="train", molecule = "aspirin",transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
-        super().__init__(root,name=molecule)
-        self.split = split
-        self.molecule = molecule
-        self.apply_random_rot_frac = apply_random_rot_frac
+# UNUSED CLASS - Commented out as it's never used in main.py
+# class AugmentedMD17Dataset(MD17, BaseDataset):
+#     def __init__(self, root, split="train", molecule = "aspirin",transformed_class_balance=0.5, apply_random_rot_frac=False, fixed_transform=True, fixed_rotation=True, fixed_quaternions=None): #, quat_ids=None):
+#         super().__init__(root,name=molecule)
+#         self.split = split
+#         self.molecule = molecule
+#         self.apply_random_rot_frac = apply_random_rot_frac
 
-        # generate random quaternions up here
-        ds_len = super().__len__
-        num_elts = ds_len()
+#         # generate random quaternions up here
+#         ds_len = super().__len__
+#         num_elts = ds_len()
 
-        self.transformed_class_balance = transformed_class_balance
-        self.fixed_rotation = fixed_rotation
-        self.fixed_transform = fixed_transform
-        self.fixed_quaternions = fixed_quaternions
-        if fixed_rotation and self.fixed_quaternions is None:
-           self.fixed_quaternions = generate_many_random_quaternions(ds_len())
+#         self.transformed_class_balance = transformed_class_balance
+#         self.fixed_rotation = fixed_rotation
+#         self.fixed_transform = fixed_transform
+#         self.fixed_quaternions = fixed_quaternions
+#         if fixed_rotation and self.fixed_quaternions is None:
+#            self.fixed_quaternions = generate_many_random_quaternions(ds_len())
 
-        if self.fixed_transform:
-            do_rotation = torch.rand(num_elts) < apply_random_rot_frac
-            self.do_rotation = do_rotation
+#         if self.fixed_transform:
+#             do_rotation = torch.rand(num_elts) < apply_random_rot_frac
+#             self.do_rotation = do_rotation
 
-        self.means = self.data.energy.mean(dim=0, keepdim=True)
-        self.stds = self.data.energy.std(dim=0, keepdim=True)
+#         self.means = self.data.energy.mean(dim=0, keepdim=True)
+#         self.stds = self.data.energy.std(dim=0, keepdim=True)
 
-    #def normalize(self, arr):
-    #    return normalize_outputs(arr, means=self.means, stds=self.stds)
+#     #def normalize(self, arr):
+#     #    return normalize_outputs(arr, means=self.means, stds=self.stds)
 
-    #def unnormalize(self, arr):
-    #    return unnormalize_outputs(arr, means=self.means, stds=self.stds)
+#     #def unnormalize(self, arr):
+#     #    return unnormalize_outputs(arr, means=self.means, stds=self.stds)
 
-    def __getitem__(self, idx):
-        data = super().__getitem__(idx)
+#     def __getitem__(self, idx):
+#         data = super().__getitem__(idx)
 
-        if self.fixed_transform:
-            do_rotation = self.do_rotation[idx]
-        else:
-            do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
+#         if self.fixed_transform:
+#             do_rotation = self.do_rotation[idx]
+#         else:
+#             do_rotation = (torch.rand(1)) < self.apply_random_rot_frac
 
-        if do_rotation:
-            if self.fixed_rotation:
-                rot_to_apply = self.fixed_quaternions[idx]
-            else:
-                rot_to_apply = generate_random_quaternion()
-            data = rotate_molecule(data, rot_to_apply)
+#         if do_rotation:
+#             if self.fixed_rotation:
+#                 rot_to_apply = self.fixed_quaternions[idx]
+#             else:
+#                 rot_to_apply = generate_random_quaternion()
+#             data = rotate_molecule(data, rot_to_apply)
 
-        label = (data.energy - self.means) / self.stds 
+#         label = (data.energy - self.means) / self.stds 
 
-        return data, label
+#         return data, label
+
+#     @staticmethod
+#     def canonicalize_operator(data, idx, dataset_cfg):
+#         return data  # not implemented for MD17
+
+#     @staticmethod
+#     def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+#         if isinstance(data, (list, tuple)) and len(data) == 2:
+#             return data
+#         return data, None
+
+#     @staticmethod
+#     def transform_operator(data, idx, dataset_cfg):
+#         fixed_quats = utils.get_fixed_quaternions()
+#         if getattr(dataset_cfg, 'randomized_transform', False):
+#             return utils.randomized_rotation(data, idx, fixed_quats)
+#         return utils.memoized_rotation(data, idx, fixed_quats)
 
 # to edit
-class ToyCircleDataset(Dataset):
+class ToyCircleDataset(BaseDataset):
     def __init__(self, root, num_samples=1000, radius=1.0, mode="circle", regen=False):
         """
         Args:
@@ -930,8 +1390,19 @@ class ToyCircleDataset(Dataset):
         plt.title(f"Binary Classification Dataset ({self.mode} mode)")
         plt.show()
 
+    def canonicalize_operator(self, data, idx):
+        return utils.canonicalize_toy_circle(data, method=getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'unit'))
 
-class SwissRollDataset(Dataset):
+    def label_operator(self, data):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return utils.get_label_from_toy_circle_element(data)
+
+    def transform_operator(self, data, idx):
+        return (np.random.rand() * data[0], data[1]) if isinstance(data, (list, tuple)) else data
+
+
+class SwissRollDataset(BaseDataset):
     def __init__(self, root, prob=1.0, z_relate_to_xy=True, max_r=0.1, num_samples=1000, regen=False):
         """
         Args:
@@ -1052,5 +1523,962 @@ class SwissRollDataset(Dataset):
         dataset.data = loaded["data"]
         dataset.labels = loaded["labels"]
         return dataset
+
+    def canonicalize_operator(self, data, idx):
+        return utils.canonicalize_swiss_roll(data, method=getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'unit'))
+
+    def label_operator(self, data):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return utils.get_label_from_swiss_roll_element(data)
+
+    def transform_operator(self, data, idx):
+        return utils.transform_swiss_roll(data, idx)
+
+
+class GaussianDataset(BaseDataset):
+    """
+    Dataset that samples from a multivariate Gaussian distribution.
+    
+    The mean and covariance can be:
+    - Randomly generated (if mean_file and cov_file are None)
+    - Loaded from files (if mean_file and cov_file are provided)
+    """
+    def __init__(self, root, dim=3, num_samples=1000, mean=None, cov=None, 
+                 mean_file=None, cov_file=None, seed=42, regen=False,
+                 cache_rotations=False, num_cached_rotations=None,
+                 rotation_cache_file=None):
+        """
+        Args:
+            root (str): Directory to save/load the dataset
+            dim (int): Dimension of the multivariate Gaussian
+            num_samples (int): Number of samples to generate
+            mean (torch.Tensor, optional): Mean vector (dim,). If None, will be randomly generated or loaded from file
+            cov (torch.Tensor, optional): Covariance matrix (dim, dim). If None, will be randomly generated or loaded from file
+            mean_file (str, optional): Path to file containing mean vector (saved as .pt or .npy)
+            cov_file (str, optional): Path to file containing covariance matrix (saved as .pt or .npy)
+            seed (int): Random seed for reproducibility
+            regen (bool): Whether to regenerate data even if saved data exists
+            cache_rotations (bool): If True, pre-generate and cache rotation matrices for efficiency
+            num_cached_rotations (int, optional): Number of rotation matrices to cache. 
+                If None, defaults to num_samples. Only used if cache_rotations=True.
+            rotation_cache_file (str, optional): Path to save/load cached rotation matrices.
+                Defaults to a file under `root` if not provided.
+        """
+        super().__init__()
+        self.dim = dim
+        self.num_samples = num_samples
+        self.seed = seed
+        self.cache_rotations = cache_rotations
+        self.num_cached_rotations = num_cached_rotations if num_cached_rotations is not None else num_samples
+        self.rotation_cache_file = rotation_cache_file
+        
+        # Set random seed
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        
+        # Load or generate mean
+        if mean_file is not None:
+            if mean_file.endswith('.pt'):
+                self.mean = torch.load(mean_file)
+            elif mean_file.endswith('.npy'):
+                self.mean = torch.from_numpy(np.load(mean_file)).float()
+            else:
+                raise ValueError(f"Unsupported file format for mean_file: {mean_file}")
+        elif mean is not None:
+            self.mean = mean if isinstance(mean, torch.Tensor) else torch.tensor(mean, dtype=torch.float32)
+        else:
+            # Generate zero mean
+            self.mean = torch.zeros(dim) #torch.randn(dim) * 2.0  # Scale by 2 for reasonable range
+        
+        # Load or generate covariance
+        if cov_file is not None:
+            if cov_file.endswith('.pt'):
+                self.cov = torch.load(cov_file)
+            elif cov_file.endswith('.npy'):
+                self.cov = torch.from_numpy(np.load(cov_file)).float()
+            elif cov_file.endswith('.pkl'):
+                with open(cov_file, 'rb') as f:
+                    out = pickle.load(f)
+                if type(out) is np.ndarray or type(out) is torch.Tensor:
+                    self.cov = out
+                else:
+                    self.cov = out['Sigma']
+            else:
+                raise ValueError(f"Unsupported file format for cov_file: {cov_file}")
+        elif cov is not None:
+            self.cov = cov if isinstance(cov, torch.Tensor) else torch.tensor(cov, dtype=torch.float32)
+        else:
+            # Generate random positive definite covariance matrix
+            A = torch.randn(dim, dim)
+            self.cov = A @ A.T + torch.eye(dim) * 0.1  # Ensure positive definite
+        
+        # Ensure mean and cov have correct shapes
+        if self.mean.dim() == 0:
+            self.mean = self.mean.unsqueeze(0)
+        if self.mean.shape[0] != dim:
+            raise ValueError(f"Mean dimension mismatch: expected {dim}, got {self.mean.shape[0]}")
+        if self.cov.shape != (dim, dim):
+            raise ValueError(f"Covariance shape mismatch: expected ({dim}, {dim}), got {self.cov.shape}")
+        
+        # Create save name based on parameters
+        mean_str = f"mean_file_{os.path.basename(mean_file)}" if mean_file else "mean_random"
+        cov_str = f"cov_file_{os.path.basename(cov_file)}" if cov_file else "cov_random"
+        save_name = os.path.join(root, f'gaussian-dim_{dim}-num_samples_{num_samples}-seed_{seed}-{mean_str}-{cov_str}.pt')
+        
+        if os.path.exists(save_name) and not regen:
+            loaded = torch.load(save_name, weights_only=False)
+            self.data = loaded['data']
+            self.labels = loaded.get('labels', None)  # Labels may not exist for detection tasks
+            self.mean = loaded.get('mean', self.mean)
+            self.cov = loaded.get('cov', self.cov)
+        else:
+            self.data, self.labels = self.generate_data()
+            self.save(save_name)
+        
+        # Cache rotation matrices if requested
+        self.rotations = None
+        if self.cache_rotations:
+            default_cache_name = f'gaussian-rotations-dim_{dim}-numrot_{self.num_cached_rotations}-seed_{seed}.pt'
+            cache_path = self.rotation_cache_file or os.path.join(root, default_cache_name)
+            cache_dir = os.path.dirname(cache_path)
+            if cache_dir:
+                os.makedirs(cache_dir, exist_ok=True)
+
+            if os.path.exists(cache_path) and not regen:
+                print(f"Loading cached rotations from {cache_path}")
+                self.rotations = torch.load(cache_path, map_location='cpu')
+            else:
+                print(f"Pre-generating {self.num_cached_rotations} rotation matrices for caching...")
+                self.rotations = self._generate_rotation_matrices(self.num_cached_rotations)
+                torch.save(self.rotations, cache_path)
+                print(f"Rotation matrices cached at {cache_path}.")
+    
+    def _generate_rotation_matrix(self, idx):
+        """
+        Generate a single n-dimensional rotation matrix deterministically based on idx.
+        
+        Args:
+            idx (int): Index to use for deterministic generation
+            
+        Returns:
+            torch.Tensor: n×n rotation matrix
+        """
+        # Use a seed derived from idx to ensure reproducibility
+        np.random.seed(self.seed + idx)
+        torch.manual_seed(self.seed + idx)
+        
+        # Handle special cases
+        if self.dim == 1:
+            # 1D rotation is just a sign flip
+            return torch.tensor([[1.0 if (self.seed + idx) % 2 == 0 else -1.0]])
+        else:
+            # Generate random n×n matrix
+            random_matrix = torch.randn(self.dim, self.dim)
+            
+            # Perform QR decomposition to get orthogonal matrix
+            q, r = torch.linalg.qr(random_matrix)
+            
+            # Ensure determinant is 1 (proper rotation, not reflection)
+            det = torch.det(q)
+            if det < 0:
+                # Flip the sign of the last column to make determinant +1
+                q[:, -1] *= -1
+            
+            return q
+    
+    def _generate_rotation_matrices(self, num_rotations):
+        """
+        Generate multiple rotation matrices for caching.
+        
+        Args:
+            num_rotations (int): Number of rotation matrices to generate
+            
+        Returns:
+            torch.Tensor: Stack of rotation matrices, shape (num_rotations, dim, dim)
+        """
+        rotations = []
+        for i in range(num_rotations):
+            rotation = self._generate_rotation_matrix(i)
+            rotations.append(rotation)
+        return torch.stack(rotations)
+    
+    def generate_data(self):
+        """Generate samples from the multivariate Gaussian distribution."""
+        # Convert to numpy for scipy.stats.multivariate_normal
+        mean_np = np.array(self.mean)
+        cov_np = np.array(self.cov)
+        
+        # Generate samples
+        from scipy.stats import multivariate_normal
+        samples = multivariate_normal.rvs(mean=mean_np, cov=cov_np, size=self.num_samples)
+        
+        # Convert to torch tensor
+        data = torch.tensor(samples, dtype=torch.float32)
+        
+        # For detection tasks, labels are not needed (will be generated by MetaDetectionDataset)
+        # For other tasks, we could add labels here if needed
+        labels = None
+        
+        return data, labels
+    
+    def __len__(self):
+        return self.num_samples
+    
+    def __getitem__(self, idx):
+        # Return just the data point (no label for detection tasks)
+        # The label will be added by MetaDetectionDataset for detection tasks
+        return self.data[idx]
+    
+    def save(self, filename):
+        """Save the dataset to disk."""
+        save_dict = {
+            'data': self.data,
+            'mean': self.mean,
+            'cov': self.cov
+        }
+        if self.labels is not None:
+            save_dict['labels'] = self.labels
+        torch.save(save_dict, filename)
+    
+    def transform_operator(self, data, idx):
+        """
+        Apply a rotation transformation to the data.
+        For detection tasks, this will be used to create transformed samples.
+        Works for arbitrary n-dimensional data by generating an n×n rotation matrix.
+        
+        Uses cached rotation matrices if available, otherwise generates on-the-fly.
+        """
+        # Handle both tuple (data, label) and tensor inputs
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            coords, label = data
+        else:
+            coords = data
+            label = None
+        
+        # Ensure coords is a tensor
+        if not isinstance(coords, torch.Tensor):
+            coords = torch.tensor(coords, dtype=torch.float32)
+        
+        # Use cached rotation matrix if available, otherwise generate on-the-fly
+        if self.rotations is not None and idx < len(self.rotations):
+            # Use cached rotation matrix
+            rotation_matrix = self.rotations[idx]
+            # Ensure rotation matrix is on the same device as coords
+            if rotation_matrix.device != coords.device:
+                rotation_matrix = rotation_matrix.to(coords.device)
+        else:
+            # Generate rotation matrix on-the-fly (fallback if cache not available or idx out of range)
+            rotation_matrix = self._generate_rotation_matrix(idx)
+            # Ensure rotation matrix is on the same device as coords
+            if not isinstance(rotation_matrix, torch.Tensor):
+                rotation_matrix = torch.tensor(rotation_matrix, dtype=torch.float32)
+            if rotation_matrix.device != coords.device:
+                rotation_matrix = rotation_matrix.to(coords.device)
+        
+        # Apply rotation: R @ coords
+        rotated_data = rotation_matrix @ coords
+        
+        # Return in the same format as input
+        if label is not None:
+            return rotated_data, label
+        else:
+            return rotated_data
+    
+    def label_operator(self, data):
+        """Label operator - not used for detection tasks."""
+        # For detection tasks, label_operator is None
+        # For other tasks, this could return labels if needed
+        return data, None
+
+
+# =============================================================================
+# DATASET REGISTRY PATTERN
+# =============================================================================
+# This section implements a registry pattern to simplify dataset management
+# and eliminate the large if/elif chains in main.py
+
+from abc import ABC, abstractmethod
+from typing import Dict, Any, Tuple, Optional
+import torch.nn as nn
+import torch_geometric.transforms as T
+from torchvision import transforms
+from torchvision.transforms import functional as F
+import torchvision
+from pathlib import Path
+import os
+
+class DatasetConfig(ABC):
+    """Base class for dataset configurations that encapsulates all dataset-specific logic."""
+    
+    @abstractmethod
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        """
+        Create the base dataset and return (dataset, means, stds).
+        
+        Args:
+            dataset_dir: Directory where dataset is stored
+            cfg: Configuration object
+            
+        Returns:
+            Tuple of (base_dataset, means, stds)
+        """
+        pass
+    
+    @abstractmethod
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        """Get the loss criterion for this dataset and task."""
+        pass
+    
+    @abstractmethod
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        """Get auxiliary criteria for this dataset and task."""
+        pass
+    
+    @abstractmethod
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        """Get the appropriate split function name."""
+        pass
+    
+    def print_dataset_stats(self, means, stds, dataset_cfg):
+        """Print dataset statistics if available."""
+        if means is not None and stds is not None:
+            val = means[0]
+            formatted_means = ", ".join(f"{x:.2f}" for x in val)
+            val = stds[0]
+            formatted_stds = ", ".join(f"{x:.2f}" for x in val)
+            print('means', formatted_means)
+            print('stds', formatted_stds)
+
+
+class QM9DatasetConfig(DatasetConfig):
+    """Configuration for QM9 datasets (including local and atomic variants)."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        dataset_cfg = cfg.dataset
+        dset_name = dataset_cfg.name
+        
+        if 'local' in dset_name:
+            print('dataset_dir', dataset_dir)
+            base_dataset = EfficientLocalQM9(root=dataset_dir, specific_file=dataset_cfg.specific_file)
+            print(f'done. base_dataset has length {len(base_dataset)}. loaded from {dataset_cfg.specific_file}. now about to get means')
+            means, stds = utils.get_qm9_means_stds(base_dataset, dataset_cfg.target)
+            print('done')
+        elif 'atomic' in dset_name:
+            p = Path(dataset_dir)
+            dataset_dir = p.with_name(p.name + '_atomic')
+            os.makedirs(dataset_dir, exist_ok=True)
+            base_dataset = QM9AtomicPyG(dataset_dir, dataset_cfg, dataset_cfg.target)
+            means, stds = utils.get_qm9_atomic_means_stds(base_dataset, dataset_cfg.target)
+        else:
+            base_dataset = QM9Wrapper(dataset_dir, dataset_cfg, dataset_cfg.target)
+            means, stds = utils.get_qm9_means_stds(base_dataset, dataset_cfg.target)
+        
+        return base_dataset, means, stds
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        if task == 'predict_g':
+            angle_loss = lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=False)
+            if hasattr(dataset_cfg, 'angle_loss') and dataset_cfg.angle_loss:
+                return angle_loss
+        return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        if task == 'predict_g':
+            return {
+                'MAE': lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means=None, stds=None, normalize=False),
+                'rot_angle': lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=True)
+            }
+        else:
+            return {'MAE': lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        if 'local' not in dataset_name and hasattr(dataset_cfg.split_args, 'split_type') and 'anderson' in dataset_cfg.split_args.split_type:
+            return 'anderson'
+        return 'standard'
+
+
+class ModelNetDatasetConfig(DatasetConfig):
+    """Configuration for ModelNet datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        dataset_cfg = cfg.dataset
+        transform = T.Compose([
+            T.NormalizeScale(),        
+            T.SamplePoints(dataset_cfg.num_sample_points, include_normals=False),      
+        ])
+        base_dataset = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
+        print(len(base_dataset))
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.CrossEntropyLoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        if task == 'classification':
+            aux_criteria = {
+                'accuracy': lambda outputs, targets: 100 * (outputs.argmax(1) == targets).sum().item() / targets.size(0),
+            }
+            # Add per-class accuracy
+            for label in range(dataset_cfg.num_classes):
+                aux_criteria[f'accuracy_per_class_{label}'] = lambda outputs, targets, label=label: (
+                    100 * ((outputs.argmax(1) == targets) & (targets == label)).sum().item() / (targets == label).sum().item()
+                    if (targets == label).sum().item() > 0 else 0.0
+                )
+            return aux_criteria
+        else:
+            return {'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0))}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class QM7DatasetConfig(DatasetConfig):
+    """Configuration for QM7 datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        dataset_cfg = cfg.dataset
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir, filter_polar=dataset_cfg.filter_polar)
+        means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
+        return base_dataset, means, stds
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        target = dataset_cfg.target
+        
+        if target == 'dipole':
+            return {
+                'MAE_x': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[0].item(),
+                'MAE_y': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[1].item(),
+                'MAE_z': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[2].item(),
+                'MAE_mean_component': lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds)).item(),
+                'MAE_vector_norm': lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item()
+            }
+        elif target == 'alpha_tensor' or target == 'quadrupole':
+            return {
+                'MAE_xx': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[0].item(),
+                'MAE_yy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[1].item(),
+                'MAE_zz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[2].item(),
+                'MAE_xy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[3].item(),
+                'MAE_xz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[4].item(),
+                'MAE_yz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[5].item(),
+                'MAE_mean_component': lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)).item(),
+                'MAE_tensor_norm': lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs, outputs.device, to_irreps=False) - utils.get_e3nn_matrix(targets, targets.device, to_irreps=False), dim=1)).item()
+            }
+        elif target == 'alpha_iso' or target == 'alpha_aniso':
+            return {
+                'MAE': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means[:, :], stds[:, :], target_type="alpha_iso").item()
+            }
+        else:
+            return {'MAE': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class MD17DatasetConfig(DatasetConfig):
+    """Configuration for MD17 datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        dataset_cfg = cfg.dataset
+        base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        return {'MAE': lambda outputs, targets: torch.mean(torch.abs(outputs - targets)).item()}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class OC20DatasetConfig(DatasetConfig):
+    """Configuration for OC20 datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        from fairchem.core.datasets import LmdbDataset
+        base_dataset = LmdbDataset({'src': dataset_dir + '/s2ef/200k/train/'})
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        return {'MAE': lambda outputs, targets: torch.mean(torch.abs(outputs - targets)).item()}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class ToyCircleDatasetConfig(DatasetConfig):
+    """Configuration for ToyCircle datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        base_dataset = ToyCircleDataset(root=dataset_dir, num_samples=cfg.dataset.num_samples_base, mode="circle")
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.CrossEntropyLoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        return {'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0))}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class SwissRollDatasetConfig(DatasetConfig):
+    """Configuration for SwissRoll datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        base_dataset = SwissRollDataset(
+            root=dataset_dir, 
+            num_samples=cfg.dataset.num_samples_base, 
+            prob=cfg.dataset.prob, 
+            z_relate_to_xy=cfg.dataset.z_relate_to_xy, 
+            max_r=cfg.dataset.max_r, 
+            regen=cfg.dataset.regen
+        )
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.CrossEntropyLoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        return {'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0))}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class GaussianDatasetConfig(DatasetConfig):
+    """Configuration for Gaussian datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        dataset_cfg = cfg.dataset
+        kwargs = {}
+        
+        # Extract parameters from config
+        kwargs['dim'] = getattr(dataset_cfg, 'dim', 3)
+        kwargs['num_samples'] = getattr(dataset_cfg, 'num_samples_base', 1000)
+        kwargs['seed'] = getattr(dataset_cfg, 'seed', 42)
+        kwargs['regen'] = getattr(dataset_cfg, 'regen', False)
+        
+        # Handle rotation caching parameters
+        kwargs['cache_rotations'] = getattr(dataset_cfg, 'cache_rotations', False)
+        kwargs['num_cached_rotations'] = getattr(dataset_cfg, 'num_cached_rotations', None)
+        kwargs['rotation_cache_file'] = getattr(dataset_cfg, 'rotation_cache_file', None)
+        
+        # Handle mean and covariance
+        if hasattr(dataset_cfg, 'mean_file') and dataset_cfg.mean_file is not None:
+            kwargs['mean_file'] = dataset_cfg.mean_file
+        elif hasattr(dataset_cfg, 'mean') and dataset_cfg.mean is not None:
+            kwargs['mean'] = torch.tensor(dataset_cfg.mean, dtype=torch.float32)
+        
+        if hasattr(dataset_cfg, 'cov_file') and dataset_cfg.cov_file is not None:
+            kwargs['cov_file'] = dataset_cfg.cov_file
+        elif hasattr(dataset_cfg, 'cov') and dataset_cfg.cov is not None:
+            kwargs['cov'] = torch.tensor(dataset_cfg.cov, dtype=torch.float32)
+        
+        base_dataset = GaussianDataset(root=dataset_dir, **kwargs)
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        if task == 'detect_transform':
+            return nn.CrossEntropyLoss()
+        else:
+            return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        if task == 'detect_transform':
+            return {'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0))}
+        else:
+            return {'MAE': lambda outputs, targets: torch.mean(torch.abs(outputs - targets)).item()}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+class MNISTDataset(BaseDataset):
+    """
+    Wrapper for MNIST dataset that provides transform_operator for rotation augmentation.
+    """
+    def __init__(self, dataset_dir: str, dataset_cfg=None, train=True, download=True):
+        super().__init__(dataset_cfg=dataset_cfg)
+        mnist_transform = transforms.Compose([
+            transforms.ToTensor(),
+            transforms.Normalize((0.1307,), (0.3081,))  # mean and std for MNIST
+        ])
+
+        self.dataset_cfg = dataset_cfg
+
+        if torch.cuda.is_available():
+            self.device = torch.device('cuda')
+        else:
+            self.device = torch.device('cpu')
+
+        self.base_dataset = torchvision.datasets.MNIST(
+            root=dataset_dir, 
+            train=train, 
+            download=download, 
+            transform=mnist_transform
+        )
+        # Pre-compute fixed rotations for deterministic transforms
+        self.rotation_angles = [0, 90, 180, 270]
+
+        if self.dataset_cfg.augment_args.do_augment and self.dataset_cfg.transform_method == 'rotate_selectively':
+            transform_args = self.dataset_cfg.augment_args.transform_method_args
+            model_name = getattr(transform_args, 'model_name', 'CustomMLP')
+            model_params = getattr(transform_args, 'model_params', {})
+
+            if not hasattr(models, model_name):
+                raise ValueError(f"Model '{model_name}' not found in models.py for rotate_selectively transform.")
+            model_cls = getattr(models, model_name)
+
+            self.classifier = model_cls(**model_params).to(self.device)
+            classifier_path = transform_args.classifier_path
+            loaded = torch.load(classifier_path, map_location='cpu')
+            if 'model_state_dict' in loaded:
+                state_dict = loaded['model_state_dict']
+            elif 'state_dict' in loaded:
+                state_dict = loaded['state_dict']
+            else:
+                raise ValueError(f"Invalid model state dict in checkpoint: {classifier_path}")
+            
+            self.classifier.load_state_dict(state_dict)
+            self.classifier.eval()
+        self.num_rotated = 0
+        self.num_transform_calls = 0 
+        
+    def __len__(self):
+        return len(self.base_dataset)
+    
+    def __getitem__(self, idx):
+        return self.base_dataset[idx]
+    
+    def transform_operator(self, data, idx):
+        """
+        Apply rotation transform to MNIST data.
+        
+        Args:
+            data: Tuple of (image, label) from MNIST dataset
+            idx: Index of the sample (used for deterministic rotation selection if randomized_transform is False)
+            
+        Returns:
+            Tuple of (rotated_image, label)
+        """
+
+        transform_method =  getattr(self.dataset_cfg, 'transform_method', 'rotate')
+        transform_method_args = getattr(self.dataset_cfg, 'transform_method_args', None)
+
+        # remind self and document -- what is supposed to be passed in and out?? why is it tuple, None???? bc label not extracted yet??
+
+        ##why is this function getting a None input as the second input??
+        self.num_transform_calls += 1
+        if transform_method == 'rotate':
+            self.num_rotated += 1
+            return transforms.functional.rotate(data[0], random.choice([0, 90, 180, 270])), data[1]
+        elif transform_method == 'rotate_selectively':
+            rotated_im = transforms.functional.rotate(data[0], random.choice([0, 90, 180, 270])),
+            breakpoint()
+            logits = self.classifier(torch.tensor(rotated_im).unsqueeze(0).to(self.device))
+
+            # logits should be a 2D vector? or 1D vector?
+            print('logits', logits.shape)
+            probs = torch.nn.functional.softmax(logits, dim=0)
+
+            if max(probs) < 0.75: # if the classifier is uncertain
+                self.num_rotated += 1
+                return rotated_im, data[1]
+            else:
+                return data[0], data[1]
+            
+        
+    
+    def label_operator(self, data):
+        """
+        Extract label from MNIST data tuple.
+        
+        Args:
+            data: Tuple of (image, label) or just data
+            
+        Returns:
+            Tuple of (data, label)
+        """
+        return data[0], data[1]
+        # if isinstance(data, tuple) and len(data) == 2:
+        #     return data
+        # return data, None
+
+
+class MNISTDatasetConfig(DatasetConfig):
+    """Configuration for MNIST datasets."""
+    
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        base_dataset = MNISTDataset(dataset_dir, dataset_cfg=cfg.dataset, train=True, download=True)
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        return nn.CrossEntropyLoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        return {'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / (targets.size(0))}
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        return 'standard'
+
+
+import os
+import h5py
+import torch
+from torch.utils.data import Dataset
+from bisect import bisect_right
+from functools import lru_cache
+from typing import Optional, Sequence, Union
+
+import os
+import h5py
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+from functools import lru_cache
+from typing import Optional, Sequence, Union, Tuple, Dict, Any
+
+class CosmoBenchDataset(BaseDataset):
+    """
+    Simplified CosmoBench dataset that loads point clouds from HDF5 files.
+    Returns plain PyTorch tensors with shape (N, 3) for point coordinates.
+    """
+
+    def __init__(self, dataset_dir: str, max_samples: int = 1000):
+        """
+        Initialize CosmoBench dataset.
+        
+        Args:
+            dataset_dir: Directory containing the HDF5 file
+            max_samples: Maximum number of samples to load (for subset)
+        """
+        Dataset.__init__(self)
+        BaseDataset.__init__(self, dataset_cfg=None)
+        self.dataset_dir = dataset_dir
+        self.max_samples = max_samples
+        print('CosmoBenchDataset max_samples: ', self.max_samples)
+        
+        # Load all data at initialization (simple approach)
+        self.data_list = self._load_data()
+        
+    def _load_data(self):
+        """Load all point clouds from HDF5 file."""
+        import h5py
+        import os
+        
+        h5_path = os.path.join(self.dataset_dir, "top5000_halos_train.hdf5")
+        print(f"Loading CosmoBench data from: {h5_path}")
+        
+        data_list = []
+        
+        with h5py.File(h5_path, 'r') as f:
+            # Navigate to BSQ group
+            bsq_group = f['BSQ']
+            
+            # Get all subgroup names (BSQ_0, BSQ_1, etc.)
+            group_names = [name for name in bsq_group.keys() if name.startswith('BSQ_')]
+            group_names = sorted(group_names, key=lambda x: int(x.split('_')[1]))
+            
+            # Limit to max_samples
+            group_names = group_names[:self.max_samples]
+            
+            for group_name in group_names:
+                group = bsq_group[group_name]
+                
+                # Read X, Y, Z coordinates
+                x = torch.from_numpy(group['X'][:]).float()
+                y = torch.from_numpy(group['Y'][:]).float() 
+                z = torch.from_numpy(group['Z'][:]).float()
+                
+                # Stack into (N, 3) tensor - just return the points tensor directly
+                points = torch.stack([x, y, z], dim=1)
+                data_list.append(points)
+        
+        print(f"Loaded {len(data_list)} point clouds")
+        return data_list
+    
+    def __len__(self):
+        return len(self.data_list)
+    
+    def __getitem__(self, idx):
+        return self.data_list[idx]
+    
+    def canonicalize_operator(self, data, idx):
+        method = getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+        return utils.canonicalize_points(data, method=method)
+
+    def label_operator(self, data):
+        if isinstance(data, (list, tuple)) and len(data) == 2:
+            return data
+        return data, None
+    
+    def transform_operator(self, data, idx):
+        # Check if discrete rotations are enabled
+        discrete_rotations = getattr(self.dataset_cfg, 'discrete_rotations', False)
+        
+        if discrete_rotations:
+            # 90-degree rotations and axis flips
+            import random
+            
+            # Generate random 90-degree rotation around each axis
+            rotation_angles = [0, 90, 180, 270]  # degrees
+            angle_x = random.choice(rotation_angles)
+            angle_y = random.choice(rotation_angles)
+            angle_z = random.choice(rotation_angles)
+            
+            # Generate random axis flips (multiply by -1)
+            flip_x = random.choice([-1, 1])
+            flip_y = random.choice([-1, 1])
+            flip_z = random.choice([-1, 1])
+            
+            # Create rotation matrices
+            from scipy.spatial.transform import Rotation as R
+            import numpy as np
+            
+            # Convert to radians
+            angle_x_rad = np.radians(angle_x)
+            angle_y_rad = np.radians(angle_y)
+            angle_z_rad = np.radians(angle_z)
+            
+            # Create rotation matrices for each axis
+            rot_x = R.from_euler('x', angle_x_rad).as_matrix()
+            rot_y = R.from_euler('y', angle_y_rad).as_matrix()
+            rot_z = R.from_euler('z', angle_z_rad).as_matrix()
+            
+            # Combine rotations
+            combined_rotation = rot_z @ rot_y @ rot_x
+            
+            # Apply axis flips
+            flip_matrix = np.array([[flip_x, 0, 0], [0, flip_y, 0], [0, 0, flip_z]])
+            final_rotation = combined_rotation @ flip_matrix
+            
+            rotation_matrix = torch.tensor(final_rotation, dtype=torch.float32, device=data.device)
+            rotated_points = torch.matmul(data, rotation_matrix.T)
+            
+            return rotated_points
+        else:
+            # Original full 3D rotation behavior
+            fixed_quats = utils.get_fixed_quaternions()
+            
+            if getattr(self.dataset_cfg, 'randomized_transform', False):
+                total = len(fixed_quats)
+                id_use = int(torch.randint(total, (1,)))
+                quat = fixed_quats[id_use]
+            else:
+                qlen = len(fixed_quats)
+                if idx > qlen:
+                    import random
+                    idx = random.randint(0, qlen - 1)
+                quat = fixed_quats[idx % qlen]
+            
+            from scipy.spatial.transform import Rotation as R
+            rotation = R.from_quat(quat)
+            rotation_matrix = torch.tensor(rotation.as_matrix(), dtype=torch.float32, device=data.device)
+            rotated_points = torch.matmul(data, rotation_matrix.T)
+            
+            return rotated_points
+
+class CosmoBenchDatasetConfig(DatasetConfig):
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        # Use subset size from config if available
+        # max_samples = getattr(cfg.dataset.split_args, 'subset_size', 1000)
+        base_dataset = CosmoBenchDataset(dataset_dir=dataset_dir, max_samples=cfg.dataset.max_samples)
+        return base_dataset, None, None
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        if task == 'classification':
+            return nn.CrossEntropyLoss()
+        else:
+            return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        # Return auxiliary metrics
+        return {
+            'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / targets.size(0),
+            'MAE': lambda outputs, targets: torch.mean(torch.abs(outputs - targets)).item()
+        }
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        # Return 'standard' for normal splits, or custom split names
+        return 'standard'
+
+
+
+# =============================================================================
+# DATASET REGISTRY
+# =============================================================================
+# Maps dataset names to their configuration classes
+
+DATASET_REGISTRY = {
+    'qm9': QM9DatasetConfig(),
+    'qm9_local': QM9DatasetConfig(),
+    'qm9_atomic': QM9DatasetConfig(),
+    'modelnet': ModelNetDatasetConfig(),
+    'qm7': QM7DatasetConfig(),
+    'md17': MD17DatasetConfig(),
+    'oc20': OC20DatasetConfig(),
+    'toycircle': ToyCircleDatasetConfig(),
+    'swissroll': SwissRollDatasetConfig(),
+    'MNIST': MNISTDatasetConfig(),
+    'cosmobench': CosmoBenchDatasetConfig(),
+    'gaussian': GaussianDatasetConfig(),
+}
+
+
+# =============================================================================
+# EXAMPLE: HOW TO ADD A NEW DATASET CONFIG
+# =============================================================================
+"""
+To add a new dataset configuration, follow these steps:
+
+1. Create a new class inheriting from DatasetConfig:
+
+class MyNewDatasetConfig(DatasetConfig):
+    def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
+        # Create your dataset here
+        base_dataset = MyNewDataset(root=dataset_dir, **cfg.dataset.kwargs)
+        means, stds = compute_means_stds(base_dataset)  # if needed
+        return base_dataset, means, stds
+    
+    def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        # Return appropriate loss function
+        if task == 'classification':
+            return nn.CrossEntropyLoss()
+        else:
+            return nn.MSELoss()
+    
+    def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        # Return auxiliary metrics
+        return {
+            'accuracy': lambda outputs, targets: (outputs.argmax(1) == targets).sum().item() / targets.size(0),
+            'MAE': lambda outputs, targets: torch.mean(torch.abs(outputs - targets)).item()
+        }
+    
+    def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
+        # Return 'standard' for normal splits, or custom split names
+        return 'standard'
+
+2. Add your dataset to the registry:
+
+DATASET_REGISTRY['my_new_dataset'] = MyNewDatasetConfig()
+
+3. That's it! The new dataset will automatically work with the simplified get_dataset function.
+
+Example usage in config:
+dataset:
+  name: "my_new_dataset"
+  task: "classification"
+  # ... other config options
+"""
 
     

@@ -39,6 +39,23 @@ def generate_many_random_quaternions(num):
         fixed_quaternions[i] = generate_random_quaternion()
     return fixed_quaternions
 
+def get_fixed_quaternions():
+    """Load fixed quaternions if already computed, otherwise generate and save them."""
+    import os
+    import pickle
+    
+    data_dir = os.environ.get('DATA_DIR', '.')
+    fixed_quaternions_file_name = os.path.join(data_dir, 'fixed_quaternions.pkl')
+    
+    if os.path.exists(fixed_quaternions_file_name):
+        with open(fixed_quaternions_file_name, 'rb') as f:
+            fixed_quaternions = pickle.load(f)
+    else:
+        fixed_quaternions = generate_many_random_quaternions(627983)  # 130831)
+        with open(fixed_quaternions_file_name, 'wb') as f:
+            pickle.dump(fixed_quaternions, f)   
+    return fixed_quaternions
+
 def sample_random_rotations(n_rotations):
     """Generate n_rotations random rotation matrices from SO(3)."""
     from scipy.spatial.transform import Rotation as R
@@ -1124,6 +1141,18 @@ def preprocess(data, dataset_type="qm9", max_nodes=29, filter_mol='None', needs_
         return data
     elif dataset_type == 'modelnet':
         pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=1024)
+        return pos, mask
+    
+    elif dataset_type == 'cosmobench':
+        # CosmoBench data is now plain tensors with shape [batch_size, num_points, 3]
+        # All batches are the same size, so no need for max_nodes filtering
+        
+        # CosmoBench data already has shape [batch_size, num_points, 3]
+        pos = data  # batch x num_points x 3
+        # Create mask for all valid points (all points are valid)
+        batch_size, num_points = pos.shape[:2]
+        mask = torch.ones(batch_size, num_points, dtype=torch.bool, device=pos.device)
+        
         return pos, mask
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")

@@ -20,10 +20,11 @@ import matplotlib.pyplot as plt
 from scipy.spatial.transform import Rotation as R
 from sklearn.model_selection import train_test_split
 import time
+from tqdm import tqdm
 
 import utils 
 from utils import new_empty_dict, apply_canon_to_pair, smush_for_MLP, apply_canon_just_to_data
-from datasets import RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset, MetaAugmentedDataset, MetaDetectionDataset
+from datasets import MetaAugmentedDataset, MetaDetectionDataset
 import os
 import wandb
 from collections import defaultdict
@@ -52,12 +53,17 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
+    print('about to train model')
     start_time = time.time()
     train_losses, val_losses, test_losses = [], [], []
     train_aux_criteria, val_aux_criteria, test_aux_criteria = new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]), new_empty_dict(aux_criteria, value=[]) # dictionaries of empty lists
     dataset_type = dataset_cfg.name
     filter_mol = dataset_cfg.filter_mol
     num_train_batch = len(dataloaders['train'])
+    # Track best model state for final checkpoint
+    best_model_state_dict = None
+    best_optimizer_state_dict = None
+    best_epoch = -1
     for epoch in range(num_epochs):
 
         running_loss = 0.0
@@ -65,7 +71,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
         model.train()
 
-        for ind, batch in enumerate(dataloaders['train']):
+        for ind, batch in tqdm(enumerate(dataloaders['train'])):
             data, expected = batch
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
             optimizer.zero_grad()
@@ -111,10 +117,14 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             # checkpoint for best val loss so far in case training doesn't finish
             if save_dir is not None and (epoch == 0 or epoch_val_loss < min(val_losses[:-1])):
                 best_checkpoint_path = os.path.join(save_dir, 'model.pt')
+                # Store best model state for final checkpoint
+                best_model_state_dict = copy.deepcopy(model.state_dict())
+                best_optimizer_state_dict = copy.deepcopy(optimizer.state_dict())
+                best_epoch = epoch
                 torch.save({
                     'epoch': epoch,
-                    'model_state_dict': copy.deepcopy(model.state_dict()),
-                    'optimizer_state_dict': optimizer.state_dict(),
+                    'model_state_dict': best_model_state_dict,
+                    'optimizer_state_dict': best_optimizer_state_dict,
                     'results': {
                         'epoch_val_loss': epoch_val_loss,
                         'epoch': epoch
@@ -212,10 +222,22 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         checkpoint_path = os.path.join(save_dir, f'model.pt')
         results['checkpoint_path'] = checkpoint_path
 
+        # Use best model state if we have validation data and best epoch is not the final epoch
+        if 'val' in dataloaders.keys() and best_model_state_dict is not None and best_epoch != epoch:
+            # Use the best model state instead of final epoch
+            final_model_state_dict = best_model_state_dict
+            final_optimizer_state_dict = best_optimizer_state_dict
+            final_epoch = best_epoch
+        else:
+            # No validation set, or best epoch is the final epoch, or no best state tracked
+            final_model_state_dict = model.state_dict()
+            final_optimizer_state_dict = optimizer.state_dict()
+            final_epoch = epoch
+
         checkpoint = {
-            'epoch': epoch,
-            'model_state_dict': model.state_dict(),
-            'optimizer_state_dict': optimizer.state_dict(),
+            'epoch': final_epoch,
+            'model_state_dict': final_model_state_dict,
+            'optimizer_state_dict': final_optimizer_state_dict,
             #'scheduler_state_dict': scheduler.state_dict() if scheduler else None,
             'results': results
         }
@@ -233,7 +255,7 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
     # validation
     model.eval()
     dataset_type = dataset_cfg.name
-    filter_mol = dataset_cfg.filter_mol 
+    filter_mol = getattr(dataset_cfg, 'filter_mol', None)
     val_loss = 0.0
     epoch_val_criteria = new_empty_dict(aux_criteria, value=0) 
     num_val_batch = len(val_loader)
