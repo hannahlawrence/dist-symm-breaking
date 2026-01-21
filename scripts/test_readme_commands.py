@@ -14,7 +14,10 @@ Options:
     --epochs N          Number of epochs to run (default: 1)
     --max-batches N     Stop after N batches per epoch (default: 5, for quick testing)
     --filter REGEX      Only run commands matching this regex
+    --datasets D [D...] Only run tests for specified dataset(s)
+                        Available: swiss_roll, mnist, qm9, local_qm9, qm7, modelnet, md17, oc20
     --timeout SECS      Timeout per command in seconds (default: 600)
+    --stop-on-failure   Stop immediately when a test fails
     --cleanup           Remove all outputs after tests complete
     --keep-failed       Keep outputs only for failed tests (recommended)
     --keep-logs         Keep log files but remove checkpoints
@@ -29,6 +32,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Tuple
 import shutil
+
+# Available datasets for filtering (based on config-name prefixes in README)
+AVAILABLE_DATASETS = [
+    'swiss_roll',
+    'mnist',
+    'qm9',
+    'local_qm9',
+    'qm7',
+    'modelnet',
+    'md17',
+    'oc20',
+]
 
 
 def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
@@ -230,6 +245,9 @@ def main():
     parser.add_argument('--max-batches', type=int, default=5, help='Stop after N batches per epoch (for quick testing)')
     parser.add_argument('--timeout', type=int, default=600, help='Timeout per command in seconds')
     parser.add_argument('--filter', type=str, default=None, help='Only run commands matching this regex')
+    parser.add_argument('--datasets', type=str, nargs='+', metavar='DATASET',
+                        help=f'Only run tests for specified dataset(s). Available: {", ".join(AVAILABLE_DATASETS)}')
+    parser.add_argument('--stop-on-failure', action='store_true', help='Stop immediately when a test fails')
 
     # Cleanup options (mutually exclusive)
     cleanup_group = parser.add_mutually_exclusive_group()
@@ -267,6 +285,22 @@ def main():
     if args.filter:
         filter_re = re.compile(args.filter)
         commands = [(s, c) for s, c in commands if filter_re.search(c) or filter_re.search(s)]
+
+    if args.datasets:
+        # Validate dataset names
+        invalid = [d for d in args.datasets if d not in AVAILABLE_DATASETS]
+        if invalid:
+            print(f"ERROR: Unknown dataset(s): {', '.join(invalid)}")
+            print(f"Available datasets: {', '.join(AVAILABLE_DATASETS)}")
+            sys.exit(1)
+        # Filter commands by dataset - match config-name or dataset= patterns
+        def matches_dataset(cmd, datasets):
+            for ds in datasets:
+                # Match --config-name=<dataset>_* or dataset=<dataset>_*
+                if re.search(rf'(config-name|dataset)={ds}[_\s]', cmd) or re.search(rf'(config-name|dataset)={ds}$', cmd):
+                    return True
+            return False
+        commands = [(s, c) for s, c in commands if matches_dataset(c, args.datasets)]
 
     print(f"Found {len(commands)} commands")
     print(f"Output directory: {output_dir}")
@@ -309,6 +343,9 @@ def main():
             print(f"  Status: FAILED")
             results.append((section, cmd, False, error_msg))
             failed.append((section, cmd, error_msg, log_file))
+            if args.stop_on_failure:
+                print("\n--stop-on-failure: Stopping after first failure")
+                break
 
     # Print summary
     print("\n" + "=" * 80)
