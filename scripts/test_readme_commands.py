@@ -86,7 +86,7 @@ def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
             for cmd_line in code_block_content:
                 cmd = extract_python_command(cmd_line)
                 if cmd:
-                    commands.append((current_section, cmd))
+                    commands.append((get_command_label(cmd), cmd))
             code_block_content = []
             continue
 
@@ -95,7 +95,7 @@ def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
         if inline_match:
             cmd = extract_python_command(inline_match.group(1))
             if cmd:
-                commands.append((current_section, cmd))
+                commands.append((get_command_label(cmd), cmd))
             continue
 
         # Track ``` code blocks (multi-line)
@@ -105,7 +105,7 @@ def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
                 for cmd_line in code_block_content:
                     cmd = extract_python_command(cmd_line)
                     if cmd:
-                        commands.append((current_section, cmd))
+                        commands.append((get_command_label(cmd), cmd))
                 code_block_content = []
                 in_code_block = False
             else:
@@ -115,7 +115,7 @@ def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
                     # Content on same line as opening ```
                     cmd = extract_python_command(after_backticks)
                     if cmd:
-                        commands.append((current_section, cmd))
+                        commands.append((get_command_label(cmd), cmd))
                 in_code_block = True
             continue
 
@@ -123,6 +123,26 @@ def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
             code_block_content.append(line)
 
     return commands
+
+
+def get_command_label(cmd: str) -> str:
+    """Extract a descriptive label from a command based on its config-name or dataset."""
+    # Try to extract config-name
+    match = re.search(r'--config-name=(\S+)', cmd)
+    if match:
+        return match.group(1)
+
+    # Try to extract dataset= parameter
+    match = re.search(r'dataset=(\S+)', cmd)
+    if match:
+        return match.group(1)
+
+    # Fallback: extract model if present
+    match = re.search(r'model=(\S+)', cmd)
+    if match:
+        return f"model_{match.group(1)}"
+
+    return "unknown"
 
 
 def extract_python_command(line: str) -> str:
