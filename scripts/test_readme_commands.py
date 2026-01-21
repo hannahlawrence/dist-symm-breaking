@@ -6,14 +6,17 @@ Each command is run for 1 epoch with wandb disabled, and outputs are saved to $D
 Failed runs are reported with the command and error message.
 
 Usage:
-    cd scripts
-    python test_readme_commands.py
+    python scripts/test_readme_commands.py
 
 Options:
-    --dry-run       Print commands without running them
-    --readme PATH   Path to README.md (default: ../README.md)
-    --epochs N      Number of epochs to run (default: 1)
-    --parallel N    Run N commands in parallel (default: 1, sequential)
+    --dry-run           Print commands without running them
+    --readme PATH       Path to README.md (default: ../README.md)
+    --epochs N          Number of epochs to run (default: 1)
+    --filter REGEX      Only run commands matching this regex
+    --timeout SECS      Timeout per command in seconds (default: 600)
+    --cleanup           Remove all outputs after tests complete
+    --keep-failed       Keep outputs only for failed tests (recommended)
+    --keep-logs         Keep log files but remove checkpoints
 """
 
 import argparse
@@ -217,6 +220,15 @@ def main():
     parser.add_argument('--epochs', type=int, default=1, help='Number of epochs')
     parser.add_argument('--timeout', type=int, default=600, help='Timeout per command in seconds')
     parser.add_argument('--filter', type=str, default=None, help='Only run commands matching this regex')
+
+    # Cleanup options (mutually exclusive)
+    cleanup_group = parser.add_mutually_exclusive_group()
+    cleanup_group.add_argument('--cleanup', action='store_true',
+                               help='Remove all outputs after tests complete')
+    cleanup_group.add_argument('--keep-failed', action='store_true',
+                               help='Keep outputs only for failed tests (recommended for CI)')
+    cleanup_group.add_argument('--keep-logs', action='store_true',
+                               help='Keep log files but remove checkpoint directories')
     args = parser.parse_args()
 
     # Check DATA_DIR
@@ -343,6 +355,75 @@ def main():
                 f.write(f"Error:\n{error_msg}\n\n")
 
     print(f"\nSummary written to: {summary_file}")
+
+    # Cleanup based on options
+    if args.cleanup or args.keep_failed or args.keep_logs:
+        print("\n" + "=" * 80)
+        print("CLEANUP")
+        print("=" * 80)
+
+        failed_test_names = set()
+        for i, (section, cmd, success, _) in enumerate(results):
+            if not success:
+                failed_test_names.add(f"{i:03d}_{sanitize_name(section)}")
+
+        if args.cleanup:
+            # Remove entire output directory
+            print(f"Removing all outputs: {output_dir}")
+            shutil.rmtree(output_dir)
+            print("Cleanup complete.")
+
+        elif args.keep_failed:
+            # Keep only failed test outputs
+            for i, (section, cmd, success, _) in enumerate(results):
+                test_name = f"{i:03d}_{sanitize_name(section)}"
+                if success:
+                    # Remove log file for passed tests
+                    log_file = os.path.join(output_dir, f"{test_name}.log")
+                    if os.path.exists(log_file):
+                        os.remove(log_file)
+                    # Remove checkpoint directory for passed tests
+                    checkpoint_dir = os.path.join(output_dir, test_name)
+                    if os.path.exists(checkpoint_dir):
+                        shutil.rmtree(checkpoint_dir)
+
+            # Also clean up checkpoint directories in DATA_DIR/checkpoints
+            checkpoints_base = os.path.join(data_dir, 'checkpoints', 'results')
+            if os.path.exists(checkpoints_base):
+                for i, (section, cmd, success, _) in enumerate(results):
+                    if success:
+                        test_name = f"{i:03d}_{sanitize_name(section)}"
+                        checkpoint_subdir = os.path.join(checkpoints_base, test_name)
+                        if os.path.exists(checkpoint_subdir):
+                            shutil.rmtree(checkpoint_subdir)
+
+            if failed:
+                print(f"Kept outputs for {len(failed)} failed test(s)")
+            else:
+                # All passed, remove entire directory
+                print("All tests passed. Removing output directory.")
+                shutil.rmtree(output_dir)
+            print("Cleanup complete.")
+
+        elif args.keep_logs:
+            # Keep logs but remove checkpoint directories
+            # Remove checkpoint directories in output_dir
+            for item in os.listdir(output_dir):
+                item_path = os.path.join(output_dir, item)
+                if os.path.isdir(item_path):
+                    shutil.rmtree(item_path)
+
+            # Also clean up checkpoint directories in DATA_DIR/checkpoints
+            checkpoints_base = os.path.join(data_dir, 'checkpoints', 'results')
+            if os.path.exists(checkpoints_base):
+                for i, (section, _, _, _) in enumerate(results):
+                    test_name = f"{i:03d}_{sanitize_name(section)}"
+                    checkpoint_subdir = os.path.join(checkpoints_base, test_name)
+                    if os.path.exists(checkpoint_subdir):
+                        shutil.rmtree(checkpoint_subdir)
+
+            print(f"Kept log files, removed checkpoint directories")
+            print("Cleanup complete.")
 
     # Exit with error code if any failed
     sys.exit(1 if failed else 0)

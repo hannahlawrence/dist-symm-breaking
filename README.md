@@ -105,19 +105,29 @@ You should set an environment variable DATA_DIR that points to the directory whe
 A test script is provided that automatically extracts and runs all `python main.py` commands from this README:
 
 ```bash
-cd scripts
-
 # Dry run - see what commands would be executed
-python test_readme_commands.py --dry-run
+python scripts/test_readme_commands.py --dry-run
 
 # Run all tests (1 epoch each, wandb disabled)
-python test_readme_commands.py
+python scripts/test_readme_commands.py
 
 # Filter to specific configs (e.g., only MNIST tests)
-python test_readme_commands.py --filter "mnist"
+python scripts/test_readme_commands.py --filter "mnist"
 
 # Custom epochs or timeout
-python test_readme_commands.py --epochs 2 --timeout 1200
+python scripts/test_readme_commands.py --epochs 2 --timeout 1200
+```
+
+**Cleanup options** (to avoid accumulating test outputs):
+```bash
+# Recommended: keep outputs only for failed tests (for debugging)
+python scripts/test_readme_commands.py --keep-failed
+
+# Keep only log files, remove model checkpoints
+python scripts/test_readme_commands.py --keep-logs
+
+# Remove all outputs after tests complete
+python scripts/test_readme_commands.py --cleanup
 ```
 
 **Output:**
