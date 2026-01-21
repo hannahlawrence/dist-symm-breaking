@@ -377,9 +377,19 @@ def get_loaders(datasets, batch_size, num_workers, dataset_type):
     for ky, dset in datasets.items():
         if ky == 'train':
             shuffle = True
+            drop_last = True  # Drop incomplete batches for consistent batch size during training
         else:
             shuffle = False
-        dataloaders[ky] = dataloader_class(dset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers)
+            drop_last = False
+        dataloaders[ky] = dataloader_class(
+            dset,
+            batch_size=batch_size,
+            shuffle=shuffle,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),  # Speed up CPU->GPU transfer
+            persistent_workers=num_workers > 0,  # Keep workers alive between epochs
+            drop_last=drop_last
+        )
     return dataloaders
 
 def get_model(model_cfg):
@@ -396,6 +406,63 @@ def get_canon_model(cfg):
     if cfg.dataset.task_dependent_args.c_args.init_nz:
         model.apply(utils.init_weights)
     return model
+
+
+def create_scheduler(optimizer, cfg):
+    """
+    Create a learning rate scheduler based on config.
+
+    Supported schedulers:
+    - none: No scheduler
+    - cosine: CosineAnnealingLR with optional warmup
+    - step: StepLR
+    - plateau: ReduceLROnPlateau
+    """
+    scheduler_cfg = getattr(cfg.training, 'scheduler', None)
+    if scheduler_cfg is None or scheduler_cfg.get('name', 'none') == 'none':
+        return None
+
+    name = scheduler_cfg.name
+    num_epochs = cfg.training.epochs
+
+    if name == 'cosine':
+        warmup_epochs = scheduler_cfg.get('warmup_epochs', 0)
+        min_lr = scheduler_cfg.get('min_lr', 0)
+
+        if warmup_epochs > 0:
+            # Use sequential scheduler with warmup
+            warmup_scheduler = torch.optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+            )
+            main_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=num_epochs - warmup_epochs, eta_min=min_lr
+            )
+            scheduler = torch.optim.lr_scheduler.SequentialLR(
+                optimizer, schedulers=[warmup_scheduler, main_scheduler], milestones=[warmup_epochs]
+            )
+        else:
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=num_epochs, eta_min=min_lr
+            )
+
+    elif name == 'step':
+        step_size = scheduler_cfg.get('step_size', 10)
+        gamma = scheduler_cfg.get('gamma', 0.1)
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=step_size, gamma=gamma)
+
+    elif name == 'plateau':
+        factor = scheduler_cfg.get('factor', 0.1)
+        patience = scheduler_cfg.get('patience', 10)
+        min_lr = scheduler_cfg.get('min_lr', 0)
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode='min', factor=factor, patience=patience, min_lr=min_lr
+        )
+
+    else:
+        print(f"Unknown scheduler: {name}, using no scheduler")
+        return None
+
+    return scheduler
 
 
 def get_distance_func(cfg, separate_by_label=True):
@@ -615,28 +682,64 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     else:
         optimizer = optim.Adam(model.parameters(), lr=cfg.training.learning_rate)
 
+    # Create learning rate scheduler
+    scheduler = create_scheduler(optimizer, cfg)
+    if scheduler is not None:
+        print(f'Using scheduler: {cfg.training.scheduler.name}')
+
     if 'load_checkpoint_path' in cfg.training.keys():
         if cfg.training['load_checkpoint_path'] != 'None':
             print(f'Loading from checkpoint {cfg.training.load_checkpoint_path}')
             checkpoint = torch.load(cfg.training.load_checkpoint_path)
             model.load_state_dict(checkpoint['model_state_dict'])
             optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            # Load scheduler state if available
+            if scheduler is not None and 'scheduler_state_dict' in checkpoint and checkpoint['scheduler_state_dict'] is not None:
+                scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+            # Load canon_model state if available
+            if canon_model is not None and 'canon_model_state_dict' in checkpoint and checkpoint['canon_model_state_dict'] is not None:
+                canon_model.load_state_dict(checkpoint['canon_model_state_dict'])
+
+    # Get early stopping config
+    early_stopping_cfg = getattr(cfg.training, 'early_stopping', None)
+    if early_stopping_cfg is not None and early_stopping_cfg.get('enabled', False):
+        early_stopping_patience = early_stopping_cfg.get('patience', 10)
+        early_stopping_min_delta = early_stopping_cfg.get('min_delta', 0.0)
+        print(f'Early stopping enabled with patience={early_stopping_patience}, min_delta={early_stopping_min_delta}')
+    else:
+        early_stopping_patience = None
+        early_stopping_min_delta = 0.0
+
+    # Get gradient clipping config
+    grad_clip_norm = getattr(cfg.training, 'grad_clip_norm', None)
+    if grad_clip_norm is not None:
+        print(f'Gradient clipping enabled with max_norm={grad_clip_norm}')
+
+    # Get validation frequency config
+    val_every_n_epochs = getattr(cfg.training, 'val_every_n_epochs', 1)
 
     print(f'Using device: {device}')
-    train_results = train_model(model=model,
-    dataloaders=dataloaders,
-    criterion=criterion,
-    optimizer=optimizer,
-    aux_criteria=aux_criteria,
-    num_epochs=cfg.training.epochs,
-    device=device,
-    print_every=cfg.training.print_every,
-    verbose=cfg.training.verbose,
-    use_wandb=cfg.training.use_wandb,
-    dataset_cfg=cfg.dataset,
-    save_dir=checkpoint_dir,
-    train_viz_function=train_viz_function,
-    canon_model=canon_model)
+    train_results = train_model(
+        model=model,
+        dataloaders=dataloaders,
+        criterion=criterion,
+        optimizer=optimizer,
+        aux_criteria=aux_criteria,
+        num_epochs=cfg.training.epochs,
+        device=device,
+        print_every=cfg.training.print_every,
+        verbose=cfg.training.verbose,
+        use_wandb=cfg.training.use_wandb,
+        dataset_cfg=cfg.dataset,
+        save_dir=checkpoint_dir,
+        train_viz_function=train_viz_function,
+        canon_model=canon_model,
+        scheduler=scheduler,
+        early_stopping_patience=early_stopping_patience,
+        early_stopping_min_delta=early_stopping_min_delta,
+        grad_clip_norm=grad_clip_norm,
+        val_every_n_epochs=val_every_n_epochs
+    )
 
     src = Path(train_results['checkpoint_path'])
     dst = Path(os.path.join(save_dir, 'model.pt'))

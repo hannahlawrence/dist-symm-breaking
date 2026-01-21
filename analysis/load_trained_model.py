@@ -97,8 +97,11 @@ def load_model_from_checkpoint(save_dir, cfg):
     # Load model state
     model.load_state_dict(checkpoint['model_state_dict'])
     if add_canon_params and canon_model is not None:
-        canon_model.load_state_dict(checkpoint['canon_model_state_dict'])
-    
+        if 'canon_model_state_dict' in checkpoint and checkpoint['canon_model_state_dict'] is not None:
+            canon_model.load_state_dict(checkpoint['canon_model_state_dict'])
+        else:
+            print("Warning: canon_model_state_dict not found in checkpoint, using freshly initialized canon_model")
+
     # Load optimizer state
     optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
     

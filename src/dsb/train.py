@@ -49,7 +49,7 @@ def send_to_device(elt, device):
     else:
         return elt.to(device) if isinstance(elt, torch.Tensor) else elt
 
-def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None):
+def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None, scheduler=None, early_stopping_patience=None, early_stopping_min_delta=0.0, grad_clip_norm=None, val_every_n_epochs=1):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
@@ -63,7 +63,14 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     # Track best model state for final checkpoint
     best_model_state_dict = None
     best_optimizer_state_dict = None
+    best_canon_model_state_dict = None
+    best_scheduler_state_dict = None
     best_epoch = -1
+
+    # Early stopping tracking
+    best_val_loss = float('inf')
+    epochs_without_improvement = 0
+
     for epoch in range(num_epochs):
 
         running_loss = 0.0
@@ -103,6 +110,13 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
 
             loss.backward()
+
+            # Gradient clipping
+            if grad_clip_norm is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
+                if canon_model is not None:
+                    torch.nn.utils.clip_grad_norm_(canon_model.parameters(), grad_clip_norm)
+
             optimizer.step()
             
             #print([torch.norm(p).data for p in list(canon_model.parameters())])
@@ -117,9 +131,11 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
         if train_viz_function is not None:
             train_viz_function(model=model, dataloader=dataloaders['train'], savename=os.path.join(last_two_levels(save_dir), f'train_viz_epoch_{epoch}.pdf'))
-        # Evaluate model
-                    
-        if 'val' in dataloaders.keys():
+
+        # Evaluate model (with configurable validation frequency)
+        should_validate = (epoch % val_every_n_epochs == 0) or (epoch == num_epochs - 1)
+
+        if 'val' in dataloaders.keys() and should_validate:
             epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             val_losses.append(epoch_val_loss)
 
@@ -129,11 +145,15 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 # Store best model state for final checkpoint
                 best_model_state_dict = copy.deepcopy(model.state_dict())
                 best_optimizer_state_dict = copy.deepcopy(optimizer.state_dict())
+                best_canon_model_state_dict = copy.deepcopy(canon_model.state_dict()) if canon_model else None
+                best_scheduler_state_dict = copy.deepcopy(scheduler.state_dict()) if scheduler else None
                 best_epoch = epoch
                 torch.save({
                     'epoch': epoch,
                     'model_state_dict': best_model_state_dict,
                     'optimizer_state_dict': best_optimizer_state_dict,
+                    'canon_model_state_dict': best_canon_model_state_dict,
+                    'scheduler_state_dict': best_scheduler_state_dict,
                     'results': {
                         'epoch_val_loss': epoch_val_loss,
                         'epoch': epoch
@@ -142,12 +162,20 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
 
             if train_viz_function is not None:
                 train_viz_function(model=model, dataloader=dataloaders['val'], savename=os.path.join(last_two_levels(save_dir), f'val_viz_epoch_{epoch}.pdf'))
+        elif 'val' in dataloaders.keys() and not should_validate:
+            # Skip validation this epoch, use last values if available
+            epoch_val_loss = val_losses[-1] if val_losses else 0
+            epoch_val_criteria = {ac_name: val_aux_criteria[ac_name][-1] if val_aux_criteria[ac_name] else 0 for ac_name in aux_criteria.keys()}
         else:
             epoch_val_loss, epoch_val_criteria = 0, defaultdict(lambda: [0])
 
-        if 'test' in dataloaders.keys():
+        if 'test' in dataloaders.keys() and should_validate:
             epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
             test_losses.append(epoch_test_loss)
+        elif 'test' in dataloaders.keys() and not should_validate:
+            # Skip test evaluation this epoch, use last values if available
+            epoch_test_loss = test_losses[-1] if test_losses else None
+            epoch_test_criteria = {ac_name: test_aux_criteria[ac_name][-1] if test_aux_criteria[ac_name] else None for ac_name in aux_criteria.keys()}
         else:
             epoch_test_loss, epoch_test_criteria = None, None
             
@@ -212,6 +240,24 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                 elapsed_time = (current_time - start_time)/60.0
                 print(f'\n Elapsed: {elapsed_time:.2f} min')
 
+        # Step the learning rate scheduler
+        if scheduler is not None:
+            scheduler.step()
+            if use_wandb:
+                wandb.log({"learning_rate": scheduler.get_last_lr()[0]})
+
+        # Early stopping check
+        if early_stopping_patience is not None and 'val' in dataloaders.keys():
+            if epoch_val_loss < best_val_loss - early_stopping_min_delta:
+                best_val_loss = epoch_val_loss
+                epochs_without_improvement = 0
+            else:
+                epochs_without_improvement += 1
+                if epochs_without_improvement >= early_stopping_patience:
+                    if verbose:
+                        print(f"Early stopping triggered at epoch {epoch + 1} (no improvement for {early_stopping_patience} epochs)")
+                    break
+
     results = {'train_losses': train_losses, 'val_losses': val_losses, 'test_losses': test_losses}
 
     if 'val' in dataloaders.keys():
@@ -236,18 +282,23 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             # Use the best model state instead of final epoch
             final_model_state_dict = best_model_state_dict
             final_optimizer_state_dict = best_optimizer_state_dict
+            final_canon_model_state_dict = best_canon_model_state_dict
+            final_scheduler_state_dict = best_scheduler_state_dict
             final_epoch = best_epoch
         else:
             # No validation set, or best epoch is the final epoch, or no best state tracked
             final_model_state_dict = model.state_dict()
             final_optimizer_state_dict = optimizer.state_dict()
+            final_canon_model_state_dict = canon_model.state_dict() if canon_model else None
+            final_scheduler_state_dict = scheduler.state_dict() if scheduler else None
             final_epoch = epoch
 
         checkpoint = {
             'epoch': final_epoch,
             'model_state_dict': final_model_state_dict,
             'optimizer_state_dict': final_optimizer_state_dict,
-            #'scheduler_state_dict': scheduler.state_dict() if scheduler else None,
+            'canon_model_state_dict': final_canon_model_state_dict,
+            'scheduler_state_dict': final_scheduler_state_dict,
             'results': results
         }
 
