@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""
+Test script that automatically extracts and runs all python main.py commands from README.md.
+
+Each command is run for 1 epoch with wandb disabled, and outputs are saved to $DATA_DIR/test_outputs/.
+Failed runs are reported with the command and error message.
+
+Usage:
+    cd scripts
+    python test_readme_commands.py
+
+Options:
+    --dry-run       Print commands without running them
+    --readme PATH   Path to README.md (default: ../README.md)
+    --epochs N      Number of epochs to run (default: 1)
+    --parallel N    Run N commands in parallel (default: 1, sequential)
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import List, Tuple
+import shutil
+
+
+def extract_commands_from_readme(readme_path: str) -> List[Tuple[str, str]]:
+    """
+    Extract python main.py commands from README.md code blocks and <pre> blocks.
+
+    Returns list of (section_name, command) tuples.
+    """
+    with open(readme_path, 'r') as f:
+        content = f.read()
+
+    commands = []
+    section_stack = []  # Track nested sections
+
+    lines = content.split('\n')
+    in_code_block = False
+    in_pre_block = False
+    code_block_content = []
+
+    for line in lines:
+        # Track section headers (handle multiple # levels)
+        header_match = re.match(r'^(#{1,6})\s+(.+)$', line)
+        if header_match:
+            level = len(header_match.group(1))
+            title = header_match.group(2).strip()
+            # Pop sections at same or higher level
+            while section_stack and section_stack[-1][0] >= level:
+                section_stack.pop()
+            section_stack.append((level, title))
+
+        current_section = section_stack[-1][1] if section_stack else "Unknown"
+
+        # Track <pre> blocks
+        if '<pre>' in line.lower():
+            in_pre_block = True
+            continue
+        if '</pre>' in line.lower():
+            in_pre_block = False
+            # Process pre block content
+            for cmd_line in code_block_content:
+                cmd = extract_python_command(cmd_line)
+                if cmd:
+                    commands.append((current_section, cmd))
+            code_block_content = []
+            continue
+
+        # Check for inline code blocks: ```python main.py ...```
+        inline_match = re.match(r'^```(.+)```$', line.strip())
+        if inline_match:
+            cmd = extract_python_command(inline_match.group(1))
+            if cmd:
+                commands.append((current_section, cmd))
+            continue
+
+        # Track ``` code blocks (multi-line)
+        if line.strip().startswith('```'):
+            if in_code_block:
+                # End of code block - process content
+                for cmd_line in code_block_content:
+                    cmd = extract_python_command(cmd_line)
+                    if cmd:
+                        commands.append((current_section, cmd))
+                code_block_content = []
+                in_code_block = False
+            else:
+                # Start of code block - check if there's content after ```
+                after_backticks = line.strip()[3:].strip()
+                if after_backticks and 'python main.py' in after_backticks:
+                    # Content on same line as opening ```
+                    cmd = extract_python_command(after_backticks)
+                    if cmd:
+                        commands.append((current_section, cmd))
+                in_code_block = True
+            continue
+
+        if in_code_block or in_pre_block:
+            code_block_content.append(line)
+
+    return commands
+
+
+def extract_python_command(line: str) -> str:
+    """Extract and clean a python main.py command from a line."""
+    line = line.strip()
+
+    # Skip empty lines and comments
+    if not line or line.startswith('#'):
+        return None
+
+    # Must contain python main.py
+    if 'python main.py' not in line:
+        return None
+
+    # Remove DATA_DIR=... prefix if present
+    cmd = re.sub(r'^DATA_DIR=\S*\s*', '', line)
+
+    # Fix malformed commands like "++model.++training" -> "++training"
+    cmd = re.sub(r'\+\+\w+\.\+\+', '++', cmd)
+
+    # Clean up multiple spaces
+    cmd = re.sub(r'\s+', ' ', cmd).strip()
+
+    return cmd if cmd else None
+
+
+def modify_command_for_testing(cmd: str, epochs: int, output_dir: str, test_name: str) -> str:
+    """
+    Modify a command for testing:
+    - Set epochs to specified value
+    - Disable wandb
+    - Set save_dir to output directory
+    """
+    # Remove existing epoch settings
+    cmd = re.sub(r'\+\+training\.epochs=\d+', '', cmd)
+
+    # Remove existing wandb settings
+    cmd = re.sub(r'\+\+training\.use_wandb=(True|False)', '', cmd)
+
+    # Remove existing save_dir settings
+    cmd = re.sub(r'\+\+?save_dir=\S+', '', cmd)
+
+    # Clean up multiple spaces
+    cmd = re.sub(r'\s+', ' ', cmd).strip()
+
+    # Add our test settings
+    test_save_dir = os.path.join(output_dir, test_name)
+    cmd = f"{cmd} ++training.epochs={epochs} ++training.use_wandb=False +save_dir={test_save_dir}"
+
+    return cmd
+
+
+def sanitize_name(name: str) -> str:
+    """Convert a section name to a valid directory name."""
+    # Replace spaces and special chars with underscores
+    name = re.sub(r'[^\w\-]', '_', name)
+    # Remove multiple underscores
+    name = re.sub(r'_+', '_', name)
+    # Remove leading/trailing underscores
+    name = name.strip('_')
+    return name.lower()[:50]  # Limit length
+
+
+def run_command(cmd: str, cwd: str, log_file: str, timeout: int = 600) -> Tuple[bool, str]:
+    """
+    Run a command and capture output.
+
+    Returns (success, error_message).
+    """
+    try:
+        with open(log_file, 'w') as f:
+            f.write(f"Command: {cmd}\n")
+            f.write(f"Working directory: {cwd}\n")
+            f.write(f"Started: {datetime.now().isoformat()}\n")
+            f.write("=" * 80 + "\n\n")
+            f.flush()
+
+            result = subprocess.run(
+                cmd,
+                shell=True,
+                cwd=cwd,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+                timeout=timeout
+            )
+
+            f.write("\n" + "=" * 80 + "\n")
+            f.write(f"Finished: {datetime.now().isoformat()}\n")
+            f.write(f"Exit code: {result.returncode}\n")
+
+        if result.returncode != 0:
+            # Read last 50 lines of log for error message
+            with open(log_file, 'r') as f:
+                lines = f.readlines()
+                error_lines = lines[-50:] if len(lines) > 50 else lines
+                error_msg = ''.join(error_lines)
+            return False, error_msg
+
+        return True, ""
+
+    except subprocess.TimeoutExpired:
+        return False, f"Command timed out after {timeout} seconds"
+    except Exception as e:
+        return False, str(e)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Test README.md commands')
+    parser.add_argument('--dry-run', action='store_true', help='Print commands without running')
+    parser.add_argument('--readme', default='../README.md', help='Path to README.md')
+    parser.add_argument('--epochs', type=int, default=1, help='Number of epochs')
+    parser.add_argument('--timeout', type=int, default=600, help='Timeout per command in seconds')
+    parser.add_argument('--filter', type=str, default=None, help='Only run commands matching this regex')
+    args = parser.parse_args()
+
+    # Check DATA_DIR
+    data_dir = os.environ.get('DATA_DIR')
+    if not data_dir:
+        print("ERROR: DATA_DIR environment variable not set")
+        sys.exit(1)
+
+    # Setup output directory
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    output_dir = os.path.join(data_dir, 'test_outputs', f'readme_test_{timestamp}')
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Get script directory
+    script_dir = Path(__file__).parent.resolve()
+    readme_path = (script_dir / args.readme).resolve()
+
+    if not readme_path.exists():
+        print(f"ERROR: README not found at {readme_path}")
+        sys.exit(1)
+
+    # Extract commands
+    print(f"Extracting commands from {readme_path}")
+    commands = extract_commands_from_readme(str(readme_path))
+
+    if args.filter:
+        filter_re = re.compile(args.filter)
+        commands = [(s, c) for s, c in commands if filter_re.search(c) or filter_re.search(s)]
+
+    print(f"Found {len(commands)} commands")
+    print(f"Output directory: {output_dir}")
+    print()
+
+    if args.dry_run:
+        print("=" * 80)
+        print("DRY RUN - Commands that would be executed:")
+        print("=" * 80)
+        for i, (section, cmd) in enumerate(commands):
+            test_name = f"{i:03d}_{sanitize_name(section)}"
+            modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name)
+            print(f"\n[{i+1}/{len(commands)}] {section}")
+            print(f"  Original: {cmd}")
+            print(f"  Modified: {modified_cmd}")
+        return
+
+    # Run commands
+    results = []
+    failed = []
+
+    print("=" * 80)
+    print("Running commands...")
+    print("=" * 80)
+
+    for i, (section, cmd) in enumerate(commands):
+        test_name = f"{i:03d}_{sanitize_name(section)}"
+        modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name)
+        log_file = os.path.join(output_dir, f"{test_name}.log")
+
+        print(f"\n[{i+1}/{len(commands)}] {section}")
+        print(f"  Command: {cmd[:80]}{'...' if len(cmd) > 80 else ''}")
+
+        success, error_msg = run_command(modified_cmd, str(script_dir), log_file, args.timeout)
+
+        if success:
+            print(f"  Status: PASSED")
+            results.append((section, cmd, True, ""))
+        else:
+            print(f"  Status: FAILED")
+            results.append((section, cmd, False, error_msg))
+            failed.append((section, cmd, error_msg, log_file))
+
+    # Print summary
+    print("\n" + "=" * 80)
+    print("SUMMARY")
+    print("=" * 80)
+
+    passed = sum(1 for _, _, success, _ in results if success)
+    print(f"\nPassed: {passed}/{len(results)}")
+    print(f"Failed: {len(failed)}/{len(results)}")
+    print(f"Output directory: {output_dir}")
+
+    if failed:
+        print("\n" + "=" * 80)
+        print("FAILED COMMANDS")
+        print("=" * 80)
+
+        for section, cmd, error_msg, log_file in failed:
+            print(f"\n--- {section} ---")
+            print(f"Command: {cmd}")
+            print(f"Log file: {log_file}")
+            print(f"Error (last 20 lines):")
+            # Print last 20 lines of error
+            error_lines = error_msg.strip().split('\n')
+            for line in error_lines[-20:]:
+                print(f"  {line}")
+
+    # Write summary file
+    summary_file = os.path.join(output_dir, 'summary.txt')
+    with open(summary_file, 'w') as f:
+        f.write(f"README Command Test Summary\n")
+        f.write(f"Generated: {datetime.now().isoformat()}\n")
+        f.write(f"Epochs: {args.epochs}\n")
+        f.write(f"Passed: {passed}/{len(results)}\n")
+        f.write(f"Failed: {len(failed)}/{len(results)}\n\n")
+
+        f.write("=" * 80 + "\n")
+        f.write("ALL RESULTS\n")
+        f.write("=" * 80 + "\n\n")
+
+        for section, cmd, success, error_msg in results:
+            status = "PASSED" if success else "FAILED"
+            f.write(f"[{status}] {section}\n")
+            f.write(f"  {cmd}\n\n")
+
+        if failed:
+            f.write("=" * 80 + "\n")
+            f.write("FAILED DETAILS\n")
+            f.write("=" * 80 + "\n\n")
+
+            for section, cmd, error_msg, log_file in failed:
+                f.write(f"--- {section} ---\n")
+                f.write(f"Command: {cmd}\n")
+                f.write(f"Log file: {log_file}\n")
+                f.write(f"Error:\n{error_msg}\n\n")
+
+    print(f"\nSummary written to: {summary_file}")
+
+    # Exit with error code if any failed
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()
