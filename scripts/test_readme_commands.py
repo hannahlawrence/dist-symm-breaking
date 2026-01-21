@@ -12,6 +12,7 @@ Options:
     --dry-run           Print commands without running them
     --readme PATH       Path to README.md (default: ../README.md)
     --epochs N          Number of epochs to run (default: 1)
+    --max-batches N     Stop after N batches per epoch (default: 5, for quick testing)
     --filter REGEX      Only run commands matching this regex
     --timeout SECS      Timeout per command in seconds (default: 600)
     --cleanup           Remove all outputs after tests complete
@@ -133,12 +134,13 @@ def extract_python_command(line: str) -> str:
     return cmd if cmd else None
 
 
-def modify_command_for_testing(cmd: str, epochs: int, output_dir: str, test_name: str) -> str:
+def modify_command_for_testing(cmd: str, epochs: int, output_dir: str, test_name: str, max_batches: int = None) -> str:
     """
     Modify a command for testing:
     - Set epochs to specified value
     - Disable wandb
     - Set save_dir to output directory
+    - Optionally limit batches per epoch (for quick testing)
     """
     # Remove existing epoch settings
     cmd = re.sub(r'\+\+training\.epochs=\d+', '', cmd)
@@ -149,12 +151,19 @@ def modify_command_for_testing(cmd: str, epochs: int, output_dir: str, test_name
     # Remove existing save_dir settings
     cmd = re.sub(r'\+\+?save_dir=\S+', '', cmd)
 
+    # Remove existing max_batches settings
+    cmd = re.sub(r'\+\+?training\.max_batches=\d+', '', cmd)
+
     # Clean up multiple spaces
     cmd = re.sub(r'\s+', ' ', cmd).strip()
 
     # Add our test settings
     test_save_dir = os.path.join(output_dir, test_name)
     cmd = f"{cmd} ++training.epochs={epochs} ++training.use_wandb=False +save_dir={test_save_dir}"
+
+    # Add max_batches if specified
+    if max_batches is not None:
+        cmd = f"{cmd} ++training.max_batches={max_batches}"
 
     return cmd
 
@@ -218,6 +227,7 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='Print commands without running')
     parser.add_argument('--readme', default='../README.md', help='Path to README.md')
     parser.add_argument('--epochs', type=int, default=1, help='Number of epochs')
+    parser.add_argument('--max-batches', type=int, default=5, help='Stop after N batches per epoch (for quick testing)')
     parser.add_argument('--timeout', type=int, default=600, help='Timeout per command in seconds')
     parser.add_argument('--filter', type=str, default=None, help='Only run commands matching this regex')
 
@@ -268,7 +278,7 @@ def main():
         print("=" * 80)
         for i, (section, cmd) in enumerate(commands):
             test_name = f"{i:03d}_{sanitize_name(section)}"
-            modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name)
+            modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name, args.max_batches)
             print(f"\n[{i+1}/{len(commands)}] {section}")
             print(f"  Original: {cmd}")
             print(f"  Modified: {modified_cmd}")
@@ -284,7 +294,7 @@ def main():
 
     for i, (section, cmd) in enumerate(commands):
         test_name = f"{i:03d}_{sanitize_name(section)}"
-        modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name)
+        modified_cmd = modify_command_for_testing(cmd, args.epochs, output_dir, test_name, args.max_batches)
         log_file = os.path.join(output_dir, f"{test_name}.log")
 
         print(f"\n[{i+1}/{len(commands)}] {section}")

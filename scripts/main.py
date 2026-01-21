@@ -718,6 +718,11 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
     # Get validation frequency config
     val_every_n_epochs = getattr(cfg.training, 'val_every_n_epochs', 1)
 
+    # Get max_batches config (useful for quick testing)
+    max_batches = getattr(cfg.training, 'max_batches', None)
+    if max_batches is not None:
+        print(f'Limiting training to {max_batches} batches per epoch')
+
     print(f'Using device: {device}')
     train_results = train_model(
         model=model,
@@ -738,7 +743,8 @@ def basic_model_functionality(dataloaders, cfg, save_dir, criterion=None, aux_cr
         early_stopping_patience=early_stopping_patience,
         early_stopping_min_delta=early_stopping_min_delta,
         grad_clip_norm=grad_clip_norm,
-        val_every_n_epochs=val_every_n_epochs
+        val_every_n_epochs=val_every_n_epochs,
+        max_batches=max_batches
     )
 
     src = Path(train_results['checkpoint_path'])

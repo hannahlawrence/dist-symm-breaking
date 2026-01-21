@@ -49,7 +49,7 @@ def send_to_device(elt, device):
     else:
         return elt.to(device) if isinstance(elt, torch.Tensor) else elt
 
-def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None, scheduler=None, early_stopping_patience=None, early_stopping_min_delta=0.0, grad_clip_norm=None, val_every_n_epochs=1):
+def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=None, aux_criteria={'accuracy': utils.classification_loss}, num_epochs=50, use_wandb=False, device=torch.device('cpu'), print_every=20, verbose=True, train_viz_function=None, canon_model=None, scheduler=None, early_stopping_patience=None, early_stopping_min_delta=0.0, grad_clip_norm=None, val_every_n_epochs=1, max_batches=None):
     # criterion is loss for backprop
     # aux_criteria are a dictionary of auxiliary loss functions to track between outputs and expected, but no backprop related to them. will compute average over batches. key = loss name, value = a criterion (ie takes in two arguments)
 
@@ -128,6 +128,12 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     running_aux_criteria[ac_name] += aux_loss_value
                     # if aux_loss_value != 0:
                     #     print('ac_name', ac_name, 'aux_loss_value', aux_loss_value)
+
+            # Early exit after max_batches (useful for testing)
+            if max_batches is not None and ind + 1 >= max_batches:
+                if verbose:
+                    print(f"Stopping after {max_batches} batches (max_batches limit)")
+                break
 
         if train_viz_function is not None:
             train_viz_function(model=model, dataloader=dataloaders['train'], savename=os.path.join(last_two_levels(save_dir), f'train_viz_epoch_{epoch}.pdf'))
