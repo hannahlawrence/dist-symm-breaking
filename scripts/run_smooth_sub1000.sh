@@ -1,3 +1,0 @@
-#!/bin/bash
-
-python main.py +save_dir=test_canon_60e_smooth1_tf_sub_1000 dataset=qm9_regression ++dataset.augment_args.canonicalize_method='smooth_sample' dataset.split_args.use_full_dataset=False dataset.split_args.subset_size=1000 ++dataset.augment_args.canonicalize=1 dataset.augment_args.transform=1 dataset.augment_args.transform_first=True dataset.augment_args.val=True dataset.augment_args.test=True training.epochs=60

@@ -5,6 +5,7 @@
 *.ckpt
 *.zip
 *.tar.gz
+*.sh
 crystal-text-llm/data/*
 crystal-text-llm/checkpoints/*
 crystal-text-llm/wandb/*
