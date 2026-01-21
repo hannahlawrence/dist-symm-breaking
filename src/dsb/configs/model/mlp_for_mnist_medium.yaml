@@ -1,0 +1,21 @@
+name: "CustomMLP"
+
+model_args:
+  input_features: 784  # 28*28 for MNIST
+  output_features: ${dataset.num_classes}
+  hidden_features: 128
+  num_layers: 3
+  dropout: 0.1
+
+
+
+
+
+
+
+
+
+
+
+
+

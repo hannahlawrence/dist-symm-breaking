@@ -5,8 +5,48 @@
 *.ckpt
 *.zip
 *.tar.gz
+*.sh
 crystal-text-llm/data/*
 crystal-text-llm/checkpoints/*
 crystal-text-llm/wandb/*
 crystal-text-llm/saved_samples/*
 crystal-text-llm/old_dot_git/*
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+src/*.egg-info/
+
+# Output directories
+materials/outputs/
+materials/results/
+materials/logs/
+materials/run_outputs/
+materials/run_circ_outputs/
+materials/run_circ_outputs2/
+materials/pdfs/
+materials/mnist_digits/
+
+# Large files
+*.nsys-rep
+*.pkl
+
+# Jupyter notebooks checkpoints
+.ipynb_checkpoints/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

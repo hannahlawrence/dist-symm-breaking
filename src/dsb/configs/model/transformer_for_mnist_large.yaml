@@ -1,0 +1,22 @@
+name: "VisionTransformer"
+
+model_args:
+  image_size: 28
+  patch_size: 7
+  hidden_dim: 256
+  num_heads: 8
+  num_layers: 6
+  output_dim: ${dataset.num_classes}
+
+
+
+
+
+
+
+
+
+
+
+
+

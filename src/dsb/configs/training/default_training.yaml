@@ -1,0 +1,38 @@
+epochs: 20
+learning_rate: 3e-4 #1e-5
+#  optimizer: "adam"
+batch_size: 128
+num_workers: 16
+print_every: 1
+verbose: True
+use_wandb: True
+wandb_mode: "online" # Options: "online", "offline", "disabled". "offline" saves runs locally and syncs later.
+split_seed: 0 # for determining train/val/test split
+training_seed: 0 # for randomness from training
+load_checkpoint_path: None
+
+# Learning rate scheduler (optional)
+# Options: "none", "cosine", "step", "plateau"
+scheduler:
+  name: "none"
+  # For cosine scheduler:
+  warmup_epochs: 0
+  min_lr: 1e-6
+  # For step scheduler:
+  step_size: 10
+  gamma: 0.1
+  # For plateau scheduler:
+  factor: 0.1
+  patience: 10
+
+# Early stopping (optional)
+early_stopping:
+  enabled: False
+  patience: 10  # Number of epochs without improvement before stopping
+  min_delta: 0.0001  # Minimum change to qualify as an improvement
+
+# Gradient clipping (optional, null to disable)
+grad_clip_norm: null
+
+# Validation frequency (run validation every N epochs)
+val_every_n_epochs: 1
