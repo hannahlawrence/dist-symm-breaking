@@ -1,0 +1,95 @@
+[project]
+name = "dsb"
+version = "0.1.0"
+description = "Distributional symmetry-breaking metrics for ML"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Hannah Lawrence"},
+]
+keywords = ["machine learning", "symmetry", "equivariance", "geometric deep learning"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # Core ML
+    "torch>=2.0",
+    "torch_geometric>=2.0",
+    "e3nn>=0.5",
+    "e3tools",
+
+    # Scientific
+    "numpy>=1.21",
+    "scipy>=1.7",
+    "scikit-learn>=1.0",
+
+    # Config & logging
+    "hydra-core>=1.3",
+    "omegaconf>=2.3",
+    "wandb>=0.15",
+
+    # Data & visualization
+    "matplotlib>=3.5",
+    "pandas>=1.4",
+    "h5py>=3.0",
+    "tqdm>=4.60",
+    "pillow>=9.0",
+
+    # Torch vision
+    "torchvision>=0.15",
+
+    # ASE for atomic data
+    "ase>=3.22",
+]
+
+[project.optional-dependencies]
+chemistry = [
+    "rdkit>=2022.9",
+    "py3Dmol>=2.0",
+    "pymatgen>=2023.0",
+    "openbabel-wheel",
+]
+atomic = [
+    "atomic_datasets",
+]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=23.0",
+    "isort>=5.0",
+    "mypy>=1.0",
+]
+all = [
+    "dsb[chemistry,atomic,dev]",
+]
+
+[project.urls]
+Homepage = "https://github.com/hanlaw/dist-symm-breaking"
+Repository = "https://github.com/hanlaw/dist-symm-breaking"
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dsb = ["configs/**/*.yaml"]
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
