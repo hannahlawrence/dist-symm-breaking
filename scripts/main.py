@@ -832,12 +832,6 @@ def main(cfg):
 
         basic_model_functionality(dataloaders, cfg, save_dir, criterion=criterion, aux_criteria=aux_criteria)
 
-        try:
-            actual_dset = datasets['train'].dataset.base_dataset
-            print(f'num rotated in train dataset: {actual_dset.num_rotated} out of {actual_dset.num_transform_calls}')
-        except Exception as e:
-            print(f'could not check rotations applied due to {e}')
-
     # Stop profiler if available
     if CUDA_PROFILER_AVAILABLE:
         libcudart.cudaProfilerStop()

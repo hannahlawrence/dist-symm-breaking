@@ -262,7 +262,7 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='Print commands without running')
     parser.add_argument('--readme', default='../README.md', help='Path to README.md')
     parser.add_argument('--epochs', type=int, default=1, help='Number of epochs')
-    parser.add_argument('--max-batches', type=int, default=5, help='Stop after N batches per epoch (for quick testing)')
+    parser.add_argument('--max-batches', type=int, default=2, help='Stop after N batches per epoch (for quick testing)')
     parser.add_argument('--timeout', type=int, default=600, help='Timeout per command in seconds')
     parser.add_argument('--filter', type=str, default=None, help='Only run commands matching this regex')
     parser.add_argument('--datasets', type=str, nargs='+', metavar='DATASET',
