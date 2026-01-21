@@ -288,7 +288,7 @@ def main():
         log_file = os.path.join(output_dir, f"{test_name}.log")
 
         print(f"\n[{i+1}/{len(commands)}] {section}")
-        print(f"  Command: {cmd[:80]}{'...' if len(cmd) > 80 else ''}")
+        print(f"  Full command: {modified_cmd}")
 
         success, error_msg = run_command(modified_cmd, str(script_dir), log_file, args.timeout)
 
