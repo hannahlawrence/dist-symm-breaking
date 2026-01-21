@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: mnist_detection
-  - model: cnn_for_mnist
-  - training: mnist_training
-  - pvalue: default_pvalue
-

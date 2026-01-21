@@ -1,8 +1,0 @@
-use_full_dataset: True 
-subset_size: 0 #1000 
-train_prop: 0.8 # defined relative to the subset
-test_prop: 0.2 # must add to 1
-validation_args: 
-  do_cross_validation: False
-  num_folds: 3
-  val_prop: 0.25 # relative proportion of the training set! only relevant if not doing cross_validation

@@ -1,7 +1,0 @@
-name: "TransformerForModelNet"
-model_args:
-  hidden_dim: 128 #128 for detection, 256 for classification
-  num_heads: 4 #4 for detection, 8 for classification
-  num_layers: 4 #4 for detection, 6 for classification
-  output_dim: ${dataset.num_classes}
-  

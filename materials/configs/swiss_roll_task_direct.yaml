@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: swiss_roll_task_direct
-  - model: mlp_for_c2
-  - training: swiss_roll_training
-  - pvalue: default_pvalue
-

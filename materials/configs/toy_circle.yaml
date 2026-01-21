@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: toy_circle
-  - model: mlp_for_toy_circle
-  - training: toy_circle_training
-  - pvalue: default_pvalue
-

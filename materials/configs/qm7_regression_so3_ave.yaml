@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: qm7_regression
-  - model: graphormer_so3_ave
-  - training: qm7_training
-  - pvalue: default_pvalue
-

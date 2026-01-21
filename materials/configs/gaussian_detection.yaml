@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: gaussian_detection
-  - model: mlp_for_gaussian
-  - training: swiss_roll_training
-  - pvalue: default_pvalue
-

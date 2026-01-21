@@ -1,9 +1,0 @@
-name: "CustomMLP"
-model_args:
-  input_features: ${dataset.y_dim}
-  output_features: 2 
-  hidden_features: 32  # Tiny ablation - small hidden + shallow
-  num_layers: 2
-  dropout: 0.1
-do_add: True
-add_to_input_features: 4 

@@ -1,7 +1,0 @@
-defaults:
-  - _self_
-  - dataset: qm9_task_detection
-  - model: mlp_for_rot_c_y
-  - training: default_training
-  - pvalue: default_pvalue
-

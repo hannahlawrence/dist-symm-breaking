@@ -1,6 +1,0 @@
-name: "NN_swiss_roll"
-
-model_args:
-  in_dim: 3 # why is this 3?? 
-  hidden_dim: 256
-  output_dim: 2

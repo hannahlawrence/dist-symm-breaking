@@ -14,7 +14,7 @@ from torch.utils.data import Dataset, DataLoader, random_split
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import pytorch_lightning as pl
 from pytorch_lightning.loggers import WandbLogger
-from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.callbacks import ModelCheckpoint, Callback
 import argparse
 from pathlib import Path
 
@@ -117,6 +117,9 @@ class CrystalClassifier(pl.LightningModule):
         super().__init__()
         self.save_hyperparameters()
         
+        # Store model_name for logging
+        self.model_name = model_name
+        
         # Load pre-trained transformer model
         self.model = AutoModelForSequenceClassification.from_pretrained(
             model_name, 
@@ -124,7 +127,20 @@ class CrystalClassifier(pl.LightningModule):
         )
         
         self.learning_rate = learning_rate
+    
+    def on_train_start(self):
+        """Log model parameter count at the start of training"""
+        num_param = sum(p.numel() for p in self.parameters() if p.requires_grad)
+        print(f'Number of trainable parameters in model: {num_param:,}')
         
+        # Log to wandb via the logger
+        if self.logger is not None:
+            self.logger.log_metrics({
+                "model/num_parameters": num_param,
+                "model/num_parameters_millions": num_param / 1e6,
+                "model/model_name": self.model_name
+            })
+    
     def forward(self, input_ids, attention_mask, labels=None):
         outputs = self.model(
             input_ids=input_ids,
