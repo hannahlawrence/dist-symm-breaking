@@ -1,0 +1,6 @@
+defaults:
+  - dataset: qm9_regression
+  - model: graphormer
+  - training: default_training
+  - pvalue: default_pvalue
+  - _self_

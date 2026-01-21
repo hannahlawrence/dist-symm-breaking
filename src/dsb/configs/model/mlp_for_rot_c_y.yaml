@@ -1,0 +1,12 @@
+name: "CustomMLP"
+# NON-FUNCTIONAL! do not use right now
+model_args:
+  input_features: ${dataset.num_classes}
+  output_features: 2
+  hidden_features: 64
+  num_layers: 4 #2
+  dropout: 0.1
+do_add: True
+add_to_input_features: 9
+
+# did the transformer ever use dropout? should it?

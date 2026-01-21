@@ -1,0 +1,7 @@
+defaults:
+  - _self_
+  - dataset: modelnet_detection
+  - model: transformer_for_modelnet
+  - training: modelnet_training 
+  - pvalue: default_pvalue
+

@@ -1,0 +1,25 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV #subset_1000 #
+
+name: "local_qm9" # or md17
+directory_name: "qm9_local"
+specific_file: 'centered_ordinary_all_qm9_3_neighborhoods_per_mol.pt' #"all_qm9_3_neighborhoods_per_mol.pt" #"atomic_datasets_all_qm9_3_neighborhoods_per_mol.pt" #
+task: "predict_g" # "regression"
+randomized_transform: True # why was this False?
+filter_mol: None
+detection_args:
+  transformed_class_balance: 0.5
+augment_args:
+  do_augment: False
+  canonicalize: 0.0 # if do_augment, how much of dataset to canonicalize
+  transform: 0.0 # if do_augment, how much of dataset to transform (note: applied after canonicalize, compute values accordingly)
+  train: True
+  val: False # can modulate these...
+  test: False
+num_classes: 9 #12 2 # used for the model; changes depending on task! 
+num_inputs: 14 # may be used for the model 
+num_inputs_without_pos: 11 # may be used for the model 
+max_nodes: 29
+target: 'U0'
+split_args:
+  split_type: "anderson" # should this be anderson instead?
