@@ -138,25 +138,29 @@ python scripts/test_readme_commands.py --cleanup
 
 ## Adding a New Dataset
 
-1. Define your dataset class in `datasets.py` with `__getitem__(self, idx)` returning `(datapoint, idx)`
+There are several steps to adding a new dataset in the current repository's setup.
 
-2. Update `get_dataset` in `main.py` to handle your new dataset
+1. You will first need to define your dataset class in datasets.py, and import it into main.py. It should have basic functionality: `__getitem__(self, idx)` should return a pair (datapoint, idx).
 
-3. Define these operators in `utils.py`:
-   - `canonicalize_operator(data, idx)` → canonicalized data
-   - `label_operator(datapoint)` → label
-   - `transform_operator(datapoint)` → transformed data (for invariance/equivariance)
+2. Then, you need to update the function get_dataset in main.py, which will involve your new dataset class - but that's not all!
 
-4. Add a model in `models.py` that can process your dataset
+You also need to define the associated operators to canonicalize and label your data.
 
-5. For task-dependent metrics, add:
-   - A model that outputs canonicalization c(x)
-   - A binary classifier for pairs (c(x), y)
-   - A prediction model from c(x) to y
+3. The function `canonicalize_operator` takes as input data and idx, and outputs the canonicalized data.
 
-6. Create configs in `configs/` for dataset, model, and training
+4. The function `label_operator` takes as input just a datapoint, and outputs its label. (For standard torchvision datasets, this operator is trivial, as the datapoint already includes the label as the second element of a tuple, but for molecular datasets the label may need to be extracted in a dataset-dependent way.)
 
-See `ToyCircleDataset` for a simple example.
+5. The function `transform_operator` takes as input just a datapoint (again, however it is returned by the base dataset), and transforms it. This allows for both invariance and equivariance, depending on how it is defined. You can define these three functions in utils.py, and simply import them to main.py. As an example, you can look at ToyCircleDataset.
+
+Almost there!
+
+6. The next step is to add a model in models.py that can process your dataset. The class name of this model will be used in the config.
+
+7. If you would like to use the task-dependent metric, you also need to add (1) a model that learns to output a canonicalization c(x), (2) a binary classification model that takes as input pairs (c(x), y), and/or (3) a prediction model that takes as input just c(x) and tries to predict y.
+
+Once this is implemented, there's one final step:
+
+8. You will need to make new configs for the dataset, the model, and potentially the training (all in the configs directory).
 
 ---
 
