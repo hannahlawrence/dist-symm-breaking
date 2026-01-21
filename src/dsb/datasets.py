@@ -2238,6 +2238,7 @@ class CosmoBenchDatasetConfig(DatasetConfig):
 DATASET_REGISTRY = {
     'qm9': QM9DatasetConfig(),
     'qm9_local': QM9DatasetConfig(),
+    'local_qm9': QM9DatasetConfig(),  # alias for qm9_local (used in configs)
     'qm9_atomic': QM9DatasetConfig(),
     'modelnet': ModelNetDatasetConfig(),
     'qm7': QM7DatasetConfig(),
