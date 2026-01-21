@@ -1,13 +1,13 @@
 import torch
 import numpy as np
-from datasets import *
+from dsb.datasets import *
 from torch_geometric.loader import DataLoader
 from scipy.spatial.distance import cdist
 from geomloss import SamplesLoss
 import ot
 # from pytorch3d.ops import knn_points
 from scipy.spatial import cKDTree
-import utils
+from dsb import utils
 import matplotlib.pyplot as plt
 import numpy as np
 

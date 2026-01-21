@@ -703,18 +703,6 @@ def canonicalize_swiss_roll(data, idx, method=None):
     return points, labels
 
 
-def init_weights(module):
-    if isinstance(module, nn.Linear):
-        # Example: Kaiming Uniform initialization (non-zero by default)
-        nn.init.kaiming_uniform_(module.weight, a=math.sqrt(5))
-        if module.bias is not None:
-            fan_in, _ = nn.init._calculate_fan_in_and_fan_out(module.weight)
-            bound = 1 / math.sqrt(fan_in)
-            nn.init.uniform_(module.bias, -bound, bound)
-
-
-
-
 def plot_decision_boundary(model, dataloader, savename, resolution=200, title=None):
     # the problem is that this function is not using the dataloader, which is unfortunately what it should do
     # add tomorrow I suppose
@@ -1042,26 +1030,6 @@ def check_equivariance(train_loader, model):
         counter += 1
         if counter > 10:
             break
-
-def normalize_outputs(arr, means, stds):
-    # arr is N by d
-    # means is 1 x d, stds is 1 x d
-
-    return (arr - means) / stds
-
-def unnormalize_outputs(arr, means, stds): 
-    # arr is N by d
-    # means is 1 x d, stds is 1 x d
-    return (arr * stds) + means
-'''
-def qm9_regression_mae(outputs, targets, means, stds):
-    means = means.to(outputs.device)[:,7:8]
-    stds = stds.to(outputs.device)[:,7:8]
-    unnorm_outputs = unnormalize_outputs(outputs, means, stds)
-    unnorm_targets = unnormalize_outputs(targets, means, stds)
-    mae_per_batch = torch.abs(unnorm_outputs - unnorm_targets)
-    return torch.mean(mae_per_batch, 0)
-'''
 
 def smush_for_MLP(tensor_list):
     """
@@ -1704,27 +1672,6 @@ def get_neighborhood_data_atomic_datasets(data, node_idx, idx_to_use=None, verbo
         print("Subgraph Edges:\n", sub_edge_index)
 
     return sub_data
-
-def extract_neighborhood_graphs(data, k=5):
-    """Extracts local neighborhood graphs from a molecule graph."""
-    graphs = []
-    num_nodes = data.x.size(0)
-
-    for node_idx in range(num_nodes):
-        # Find the k-hop subgraph for the given node
-        edge_index, _, mask = torch_geometric.utils.subgraph(subset=[node_idx], edge_index=data.edge_index, relabel_nodes=True, return_edge_mask=True)
-
-        print('edge_index', edge_index.shape, 'mask', mask.shape)
-        
-        # Create a new data object for the subgraph
-        sub_data = torch_geometric.data.Data(
-            x=data.x[mask], 
-            edge_index=edge_index, 
-            y=data.y  # Keep the same target label
-        )
-        graphs.append(sub_data)
-
-    return graphs
 
 
 def remove_uncharacterized_molecules(

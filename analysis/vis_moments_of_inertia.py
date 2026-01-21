@@ -17,9 +17,10 @@ import pandas as pd
 from sklearn.neighbors import KernelDensity
 from mpl_toolkits.mplot3d import Axes3D
 
-import utils 
-#from models import TransformerModel
-from datasets import DetectRotatedMD17Dataset
+from dsb import utils
+# from dsb.models import TransformerModel
+# TODO: DetectRotatedMD17Dataset was removed. Use MetaDetectionDataset with MD17 base instead.
+# from dsb.datasets import DetectRotatedMD17Dataset
 import matplotlib.pyplot as plt
 import seaborn as sns
 

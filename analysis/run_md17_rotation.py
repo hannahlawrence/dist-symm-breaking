@@ -16,9 +16,10 @@ import time
 import matplotlib.pyplot as plt
 import pandas as pd
 
-import utils 
-from models import TransformerModel
-from datasets import DetectRotatedMD17Dataset
+from dsb import utils
+from dsb.models import TransformerModel
+# TODO: DetectRotatedMD17Dataset was removed. Use MetaDetectionDataset with MD17 base instead.
+# from dsb.datasets import DetectRotatedMD17Dataset
 
 if torch.cuda.is_available():
   device = torch.device('cuda')

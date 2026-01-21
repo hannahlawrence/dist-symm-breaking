@@ -1,13 +1,13 @@
 import torch
 import numpy as np
-from datasets import *
+from dsb.datasets import *
 from torch_geometric.loader import DataLoader
 from scipy.spatial.distance import cdist
 from geomloss import SamplesLoss
 import ot
 # from pytorch3d.ops import knn_points
 from scipy.spatial import cKDTree
-import utils
+from dsb import utils
 
 # 1, further accelerate the computation of mmd?
 # 2, pytorch3d.ops.knn_points is not working? would this accelerate the computation of mmd?

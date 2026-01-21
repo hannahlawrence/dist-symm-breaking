@@ -128,8 +128,7 @@ def stupid_kernel(x,y, mask_x=None, mask_y=None, sigma=10000):
             embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0], -1)), dim=-1) # B x 12
             embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0], -1)), dim=-1) # B x 12
         except Exception as e:
-            print(e)
-            breakpoint()
+            raise RuntimeError(f"Failed to compute covariance embeddings: {e}")
     else:
         embedding_x = torch.cat((mean_x, cov_x.view(x.shape[0],x.shape[1], -1)), dim=-1) # B x 1 x 12
         embedding_y = torch.cat((mean_y, cov_y.view(y.shape[0],y.shape[1], -1)), dim=-1) # 1 x B x 12

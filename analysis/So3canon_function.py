@@ -6,8 +6,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from datasets import *
-from utils import preprocess
+from dsb.datasets import *
+from dsb.utils import preprocess
 from scipy.spatial.transform import Rotation as R
 from torch_geometric.transforms import SamplePoints
 

@@ -440,8 +440,7 @@ def get_distance_func(cfg, separate_by_label=True):
             if cfg.dataset.name == 'qm9' or cfg.dataset.name == 'oc20':
                 pos0, mask0 = utils.preprocess(batch0, dataset_type="qm9_mmd")
                 pos1, mask1 = utils.preprocess(batch1, dataset_type="qm9_mmd")
-                if len(pos0.shape) > 3:
-                    breakpoint()
+                assert len(pos0.shape) <= 3, f"Unexpected pos0 shape: {pos0.shape}"
                 total = compute_mmd(pos0, pos1, mask0, mask1, kernel_func=individual_distance_function)
             else:
                 pos0 = torch.stack([all_data[i].pos for i in compare0inds])

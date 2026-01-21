@@ -16,9 +16,10 @@ import time
 import matplotlib.pyplot as plt
 import pandas as pd
 
-import utils 
-from models import TransformerModel
-from datasets import AugmentedMD17Dataset
+from dsb import utils
+from dsb.models import TransformerModel
+# TODO: AugmentedMD17Dataset was removed. Use MetaAugmentedDataset with MD17 base instead.
+# from dsb.datasets import AugmentedMD17Dataset
 
 if torch.cuda.is_available():
   device = torch.device('cuda')
