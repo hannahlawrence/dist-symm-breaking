@@ -1,22 +1,104 @@
-# What's in this repository
-* configs: 
-    * dataset
-        * qm9_datset
-    * model
-        * mlp.yaml - not functional due to sizing for batch, do not use
-        * molnet.yaml
-        * transformer.yaml
-    * training
-        * default_training.yaml
-    * config.yaml - specifies the default dataset, model, and training configs (yaml files) to use. these can be overriden from the command line, e.g. "model=molnet"
-* datasets.py - code related to dataset classes
-* models.py - contains model class definitions
-* utils.py - contains utilities of all kinds
-* training.py - contains train and eval scripts
-* main.py - driver for processing configs, setting up datasets/model/optimizer, calling training code, and saving plots
+# dsb - Distributional Symmetry Breaking
 
-# Setup notes
-You should set an environment variable DATA_DIR that points to the directory where your dataset is stored. It is assumed that it's stored in a folder given by the dataset's name (see code, this should be easy to tweak as needed, e.g. by adding a new field to the dataset configs). wandb logging is used by default, which will prompt logging in, but you can also turn it off via +training.use_wandb=False 
+A library for measuring and analyzing distributional symmetry breaking in machine learning models.
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](../LICENSE) file for details.
+
+## Installation
+
+### Option 1: Install as a pip package (recommended)
+
+```bash
+# From the repository root directory
+pip install -e .
+
+# Or with uv
+uv pip install -e .
+```
+
+This installs the `dsb` package, allowing you to import it from anywhere:
+
+```python
+from dsb import DATASET_REGISTRY, train_model
+from dsb.datasets import MetaAugmentedDataset
+from dsb.models import MoleculeNet
+```
+
+### Option 2: Run directly from materials/
+
+If you prefer not to install the package, you can run directly from the `materials/` directory (legacy mode).
+
+## Quick Start
+
+### Prerequisites
+
+Set the `DATA_DIR` environment variable to point to your data directory:
+
+```bash
+export DATA_DIR=/path/to/your/data
+```
+
+### Running Experiments
+
+After installation, run experiments from the `scripts/` directory:
+
+```bash
+cd scripts
+
+# Basic vanilla command - MNIST classification with default settings
+python main.py --config-name=mnist_classification ++training.use_wandb=False ++save_dir=test_run
+
+# Swiss Roll classification
+python main.py --config-name=swiss_roll_classification ++save_dir=test_run
+
+# QM9 regression with e3nn model
+python main.py --config-name=qm9_regression model=e3convnet ++save_dir=test_run
+```
+
+### Vanilla Example Commands
+
+Here are simple "vanilla" commands to get started quickly:
+
+```bash
+# MNIST digit classification (simplest example)
+python main.py --config-name=mnist_classification ++training.epochs=10 ++training.use_wandb=False ++save_dir=mnist_test
+
+# Swiss Roll binary classification
+python main.py --config-name=swiss_roll_classification ++training.epochs=50 ++training.use_wandb=False ++save_dir=swissroll_test
+
+# Detection metric on MNIST
+python main.py --config-name=mnist_detection ++training.epochs=10 ++training.use_wandb=False ++save_dir=mnist_detect_test
+```
+
+## What's in this repository
+
+* `src/dsb/` - The installable Python package containing:
+    * `datasets.py` - Dataset classes and registry
+    * `models.py` - Model class definitions
+    * `utils.py` - Utilities of all kinds
+    * `train.py` - Training and evaluation scripts
+    * `baselines.py` - Baseline methods
+    * `configs/` - Hydra configuration files
+* `scripts/` - Entry points and shell scripts for running experiments
+    * `main.py` - Main CLI entry point
+    * `*.sh` - Shell scripts for batch experiments
+* `materials/` - Legacy directory (preserved for reference)
+
+## Configuration Notes
+
+We use Hydra config files to set up runs (see [Hydra documentation](https://hydra.cc/docs/tutorials/basic/your_first_app/simple_cli/)).
+
+Key concepts:
+- Hierarchical configs are combined via Hydra
+- Defaults are in `config.yaml`, overridable from command line
+- Use `++` to override existing fields: `++training.epochs=10`
+- Use `+` to add new fields: `+save_dir='run_name'`
+
+## Environment Setup
+
+You should set an environment variable DATA_DIR that points to the directory where your dataset is stored. It is assumed that it's stored in a folder given by the dataset's name (see code, this should be easy to tweak as needed, e.g. by adding a new field to the dataset configs). wandb logging is used by default, which will prompt logging in, but you can also turn it off via ++training.use_wandb=False 
 
 # Config notes
 We  use config files to set up runs (see hydra documentation [here](https://hydra.cc/docs/tutorials/basic/your_first_app/simple_cli/)). 

@@ -1,0 +1,3 @@
+#!/bin/bash
+
+python main.py +save_dir=canon_60e_PCA_tf_sub_1000 dataset=qm9_regression ++dataset.augment_args.canonicalize_method='PCA' dataset.split_args.use_full_dataset=False dataset.split_args.subset_size=1000 ++dataset.augment_args.canonicalize=1 dataset.augment_args.transform=1 dataset.augment_args.transform_first=True dataset.augment_args.val=True dataset.augment_args.test=True training.epochs=60
