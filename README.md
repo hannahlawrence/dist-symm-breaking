@@ -98,7 +98,33 @@ Key concepts:
 
 ## Environment Setup
 
-You should set an environment variable DATA_DIR that points to the directory where your dataset is stored. It is assumed that it's stored in a folder given by the dataset's name (see code, this should be easy to tweak as needed, e.g. by adding a new field to the dataset configs). wandb logging is used by default, which will prompt logging in, but you can also turn it off via ++training.use_wandb=False 
+You should set an environment variable DATA_DIR that points to the directory where your dataset is stored. It is assumed that it's stored in a folder given by the dataset's name (see code, this should be easy to tweak as needed, e.g. by adding a new field to the dataset configs). wandb logging is used by default, which will prompt logging in, but you can also turn it off via ++training.use_wandb=False
+
+## Testing
+
+A test script is provided that automatically extracts and runs all `python main.py` commands from this README:
+
+```bash
+cd scripts
+
+# Dry run - see what commands would be executed
+python test_readme_commands.py --dry-run
+
+# Run all tests (1 epoch each, wandb disabled)
+python test_readme_commands.py
+
+# Filter to specific configs (e.g., only MNIST tests)
+python test_readme_commands.py --filter "mnist"
+
+# Custom epochs or timeout
+python test_readme_commands.py --epochs 2 --timeout 1200
+```
+
+**Output:**
+- Logs saved to `$DATA_DIR/test_outputs/readme_test_<timestamp>/`
+- Each test gets its own `.log` file
+- `summary.txt` with pass/fail overview
+- Failed commands printed with error details
 
 # Config notes
 We  use config files to set up runs (see hydra documentation [here](https://hydra.cc/docs/tutorials/basic/your_first_app/simple_cli/)). 
