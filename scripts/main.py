@@ -198,10 +198,8 @@ def get_dataset(cfg, dataset_dir):
 
     if dataset_cfg.task == 'detect_transform':
         label_operator = None
-    elif hasattr(base_dataset, 'label_operator') and callable(getattr(base_dataset, 'label_operator')):
-        label_operator = base_dataset.label_operator
     else:
-        label_operator = get_label_operator(dataset_cfg, base_dataset, transform_operator=transform_operator)
+        label_operator = dataset_config.get_label_operator(base_dataset, dataset_cfg.task, transform_operator)
 
     if hasattr(base_dataset, 'canonicalize_operator') and callable(getattr(base_dataset, 'canonicalize_operator')):
         canonicalize_operator = base_dataset.canonicalize_operator
@@ -826,7 +824,11 @@ def main(cfg):
             pickle.dump(p_value_res, f)
 
     else:
-        dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=cfg.training.num_workers, dataset_type = cfg.dataset.name)
+        num_workers = cfg.training.num_workers
+        if getattr(cfg.training, 'max_batches', None) is not None:
+            num_workers = min(num_workers, 2)
+
+        dataloaders = get_loaders(datasets, batch_size=cfg.training.batch_size, num_workers=num_workers, dataset_type = cfg.dataset.name)
 
         print('Have loaded dataloaders')
 

@@ -142,7 +142,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         should_validate = (epoch % val_every_n_epochs == 0) or (epoch == num_epochs - 1)
 
         if 'val' in dataloaders.keys() and should_validate:
-            epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
+            epoch_val_loss, epoch_val_criteria = evaluate_model(model=model, val_loader=dataloaders['val'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model, max_batches=max_batches)
             val_losses.append(epoch_val_loss)
 
             # checkpoint for best val loss so far in case training doesn't finish
@@ -176,7 +176,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
             epoch_val_loss, epoch_val_criteria = 0, defaultdict(lambda: [0])
 
         if 'test' in dataloaders.keys() and should_validate:
-            epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
+            epoch_test_loss, epoch_test_criteria = evaluate_model(model=model, val_loader=dataloaders['test'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model, max_batches=max_batches)
             test_losses.append(epoch_test_loss)
         elif 'test' in dataloaders.keys() and not should_validate:
             # Skip test evaluation this epoch, use last values if available
@@ -189,7 +189,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
         # Convert to epoch-level metrics
         #epoch_train_loss = running_loss / num_train_batch
         # report on eval set
-        epoch_train_loss, epoch_train_criteria = evaluate_model(model=model, val_loader=dataloaders['train'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model)
+        epoch_train_loss, epoch_train_criteria = evaluate_model(model=model, val_loader=dataloaders['train'], criterion=criterion, aux_criteria=aux_criteria, dataset_cfg=dataset_cfg, device=device, verbose=verbose, canon_model=canon_model, max_batches=max_batches)
         train_losses.append(epoch_train_loss)
 
         for ac_name, _ in aux_criteria.items():
@@ -317,7 +317,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
     
     return results
 
-def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, device=torch.device('cpu'), verbose=True, canon_model=None):
+def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, device=torch.device('cpu'), verbose=True, canon_model=None, max_batches=None):
     # validation
     model.eval()
     dataset_type = dataset_cfg.name
@@ -326,10 +326,10 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
     epoch_val_criteria = new_empty_dict(aux_criteria, value=0) 
     num_val_batch = len(val_loader)
     with torch.no_grad():
-        for batch in val_loader:
+        for ind, batch in enumerate(val_loader):
             data, expected = batch
             data, expected = send_to_device(data, device), send_to_device(expected, device) #data.to(device), expected.to(device)
-            
+
             # Convert expected to tensor if it's not already (e.g., if it's a list of ints from DataLoader)
             if not isinstance(expected, torch.Tensor):
                 expected = torch.tensor(expected, dtype=torch.long, device=device)
@@ -351,9 +351,16 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
 
             val_loss += criterion(outputs, expected).item() #.mean().item() # not sure why .mean().item() was here?
 
-        epoch_val_loss = val_loss / num_val_batch
+            # Early exit after max_batches (useful for testing)
+            if max_batches is not None and ind + 1 >= max_batches:
+                if verbose:
+                    print(f"Eval: stopping after {max_batches} batches (max_batches limit)")
+                break
+
+        batches_run = ind + 1 if max_batches is not None else num_val_batch
+        epoch_val_loss = val_loss / batches_run
 
         for ac_name, _ in aux_criteria.items():
-            epoch_val_criteria[ac_name] /= num_val_batch
+            epoch_val_criteria[ac_name] /= batches_run
         return epoch_val_loss, epoch_val_criteria
         

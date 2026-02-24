@@ -189,23 +189,21 @@ class EfficientLocalQM9(torch_geometric.data.Dataset, BaseDataset):
     def get(self, idx):
         return self.data_list[idx]
 
-    @staticmethod
-    def canonicalize_operator(data, idx, dataset_cfg):
-        method = getattr(dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
+    def canonicalize_operator(self, data, idx):
+        method = getattr(self.dataset_cfg.augment_args, 'canonicalize_method', 'PCA')
         return utils.canonicalize_molecule(data, method=method)
 
-    @staticmethod
-    def label_operator(data, dataset_cfg, base_dataset=None, transform_operator=None):
+    def label_operator(self, data):
         if isinstance(data, (list, tuple)) and len(data) == 2:
             return data
         return data, None
 
-    @staticmethod
-    def transform_operator(data, idx, dataset_cfg):
-        fixed_quats = utils.get_fixed_quaternions()
-        if getattr(dataset_cfg, 'randomized_transform', False):
-            return utils.randomized_rotation(data, idx, fixed_quats)
-        return utils.memoized_rotation(data, idx, fixed_quats)
+    def transform_operator(self, data, idx):
+        if not hasattr(self, 'fixed_quats'):
+            self.fixed_quats = utils.get_fixed_quaternions()
+        if getattr(self.dataset_cfg, 'randomized_transform', False):
+            return utils.randomized_rotation(data, idx, self.fixed_quats)
+        return utils.memoized_rotation(data, idx, self.fixed_quats)
     
 class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
     """
@@ -217,9 +215,11 @@ class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
         super().__init__()
         self.file_dir = file_dir
         self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
-        # maybe shouldn't load into memory here but the dataset isn't that big atm
-        # shouldn't canonicalize here bc then the entire dataset will automatically be canonicalized
-        # if filter_polar, filter for nonzero dipoles
+        if len(self.files) == 0:
+            raise FileNotFoundError(
+                f"No files matching '{pattern}' found in {file_dir}. "
+                f"Please download the QM7b dataset and place .xyz files in this directory."
+            )
         if filter_polar:
             self.files = [f for f in self.files if np.linalg.norm(utils.parse_qm7_xyz_to_data(f)['dipole']) > 0.1]
             print(f'Filtered {len(self.files)} files with nonzero dipoles from {len(glob(os.path.join(self.file_dir,pattern)))} total files.') 
@@ -323,11 +323,11 @@ class QM9Base(BaseDataset):
         """
         if isinstance(data, (list, tuple)) and len(data) == 2:
             return data
-        
+
         # Determine if this is an atomic dataset
         dset_name = self.dataset_cfg.name
         is_atomic = 'atomic' in dset_name
-        
+
         # Extract/normalize label using cached means/stds
         if is_atomic:
             return utils.get_label_from_qm9_element_atomic(data, self.means, self.stds, target=self.dataset_cfg.target)
@@ -368,13 +368,13 @@ class ModelNetDataset(BaseDataset):
     def label_operator(self, data):
         if isinstance(data, (list, tuple)) and len(data) == 2:
             return data
-        return data, None
+        return utils.get_label_from_modelnet_element(data)
 
     def transform_operator(self, data, idx):
         if getattr(self.dataset_cfg, 'randomized_transform', False):
             return utils.randomized_rotation(data, idx, self.fixed_quats)
         return utils.memoized_rotation(data, idx, self.fixed_quats)
-    
+
 class QM9AtomicPyG(QM9Base):
     """QM9 dataset in PyTorch Geometric format - with MRO inheritance."""
 
@@ -428,9 +428,11 @@ class QM9AtomicPyG(QM9Base):
 
     def __getitem__(self, idx):
         sample = self.dataset[idx]
+        z = torch.as_tensor(sample["nodes"]["species"], dtype=torch.long)
         sample = torch_geometric.data.Data(
             pos=torch.as_tensor(sample["nodes"]["positions"], dtype=torch.float32),
-            z=torch.as_tensor(sample["nodes"]["species"], dtype=torch.long),
+            z=z,
+            x=z.float().unsqueeze(-1),  # node features: atomic numbers as floats
             y=self.reorder_properties(sample['properties']).unsqueeze(0)
         )
         
@@ -500,17 +502,19 @@ class QM9AtomicPyG_allinone(torch.utils.data.Dataset):
 
     def __getitem__(self, idx):
         sample = self.dataset[idx]
+        z = torch.as_tensor(sample["nodes"]["species"], dtype=torch.long)
         sample = torch_geometric.data.Data(
-            pos=torch.as_tensor(sample["nodes"]["positions"],dtype=torch.float32),
-            z=torch.as_tensor(sample["nodes"]["species"],dtype=torch.long),
+            pos=torch.as_tensor(sample["nodes"]["positions"], dtype=torch.float32),
+            z=z,
+            x=z.float().unsqueeze(-1),  # node features: atomic numbers as floats
             y=self.reorder_properties(sample['properties']).unsqueeze(0)
         )
-        
-        self.add_edge_index(sample) 
+
+        self.add_edge_index(sample)
         if self.transform:
             sample = self.transform(sample)
         return sample
-    
+
     # Inline static operator methods to avoid MRO lookups
     @staticmethod
     def canonicalize_operator(data, idx, dataset_cfg):
@@ -1456,6 +1460,16 @@ class DatasetConfig(ABC):
         """Get the appropriate split function name."""
         pass
     
+    def get_label_operator(self, base_dataset, task, transform_operator=None):
+        """Get the label operator for this dataset and task.
+
+        Returns a callable that takes data and returns (data, label).
+        Override in subclasses for task-specific behavior.
+        """
+        if hasattr(base_dataset, 'label_operator'):
+            return base_dataset.label_operator
+        return None
+
     def print_dataset_stats(self, means, stds, dataset_cfg):
         """Print dataset statistics if available."""
         if means is not None and stds is not None:
@@ -1508,6 +1522,16 @@ class QM9DatasetConfig(DatasetConfig):
         else:
             return {'MAE': lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means[:, :], stds[:, :])}
     
+    def get_label_operator(self, base_dataset, task, transform_operator=None):
+        if task == 'predict_g':
+            if not hasattr(base_dataset, 'fixed_quats'):
+                base_dataset.fixed_quats = utils.get_fixed_quaternions()
+            return lambda data: utils.get_label_g_from_gx(
+                data,
+                lambda d, idx: utils.randomized_rotation(d, idx, base_dataset.fixed_quats, return_g=True)
+            )
+        return base_dataset.label_operator
+
     def get_split_function(self, dataset_name: str, dataset_cfg: Any) -> str:
         if 'local' not in dataset_name and hasattr(dataset_cfg.split_args, 'split_type') and 'anderson' in dataset_cfg.split_args.split_type:
             return 'anderson'

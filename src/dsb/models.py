@@ -499,12 +499,11 @@ class TransformerForModelNet(nn.Module):
         # output layer
         self.output_layer = nn.Linear(hidden_dim, output_dim)
 
-    def forward(self, data, **kwargs):
+    def forward(self, data, dataset_type='modelnet', **kwargs):
         """
         data: Data object containing 'pos' field, shape [batch_size, num_sample_points, 3]
         """
-        # directly use position data, no need to preprocess
-        pos_feats, mask = preprocess(data, dataset_type='cosmobench') # [batch_size, num_sample_points, 3]
+        pos_feats, mask = preprocess(data, dataset_type=dataset_type)
         if self.use_all_encoding:
             x = self.pos_embedding(pos_feats) + self.all_encoding  # broadcast to batch dimension
         else:
