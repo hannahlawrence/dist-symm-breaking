@@ -1473,9 +1473,9 @@ class DatasetConfig(ABC):
     def print_dataset_stats(self, means, stds, dataset_cfg):
         """Print dataset statistics if available."""
         if means is not None and stds is not None:
-            val = means[0]
+            val = torch.atleast_1d(means[0])
             formatted_means = ", ".join(f"{x:.2f}" for x in val)
-            val = stds[0]
+            val = torch.atleast_1d(stds[0])
             formatted_stds = ", ".join(f"{x:.2f}" for x in val)
             print('means', formatted_means)
             print('stds', formatted_stds)
