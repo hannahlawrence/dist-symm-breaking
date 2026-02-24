@@ -303,6 +303,9 @@ Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` d
 ### Task-Dependent Detection Metric
 ```python main.py --config-name=qm7_task_detection ++save_dir=ignore```
 
+### Task-Dependent Direct Prediction
+```python main.py --config-name=qm7_task_direct ++save_dir=ignore```
+
 ## ModelNet40
 
 ### Task-independent metric
