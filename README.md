@@ -138,29 +138,70 @@ python scripts/test_readme_commands.py --cleanup
 
 ## Adding a New Dataset
 
-There are several steps to adding a new dataset in the current repository's setup.
+Datasets are registered via the `DATASET_REGISTRY` pattern in `src/dsb/datasets.py`. Each dataset defines a `DatasetConfig` subclass that encapsulates all dataset-specific logic.
 
-1. You will first need to define your dataset class in datasets.py, and import it into main.py. It should have basic functionality: `__getitem__(self, idx)` should return a pair (datapoint, idx).
+### Step 1: Define your dataset class
 
-2. Then, you need to update the function get_dataset in main.py, which will involve your new dataset class - but that's not all!
+Add your dataset class to `src/dsb/datasets.py`. It should have basic functionality: `__getitem__(self, idx)` should return a pair `(datapoint, idx)`.
 
-You also need to define the associated operators to canonicalize and label your data.
+You also need to define the associated operators to canonicalize and label your data:
 
-3. The function `canonicalize_operator` takes as input data and idx, and outputs the canonicalized data.
+- **`canonicalize_operator(data, idx)`** — takes as input data and idx, and outputs the canonicalized data.
 
-4. The function `label_operator` takes as input just a datapoint, and outputs its label. (For standard torchvision datasets, this operator is trivial, as the datapoint already includes the label as the second element of a tuple, but for molecular datasets the label may need to be extracted in a dataset-dependent way.)
+- **`label_operator(data)`** — takes as input just a datapoint, and outputs its label. (For standard torchvision datasets, this operator is trivial, as the datapoint already includes the label as the second element of a tuple, but for molecular datasets the label may need to be extracted in a dataset-dependent way.)
 
-5. The function `transform_operator` takes as input just a datapoint (again, however it is returned by the base dataset), and transforms it. This allows for both invariance and equivariance, depending on how it is defined. You can define these three functions in utils.py, and simply import them to main.py. As an example, you can look at ToyCircleDataset.
+- **`transform_operator(data, idx)`** — takes as input just a datapoint (again, however it is returned by the base dataset), and transforms it. This allows for both invariance and equivariance, depending on how it is defined. You can look at `ToyCircleDataset` as an example.
 
-Almost there!
+For equivariant quantities (vectors, tensors), the transform operator must co-rotate all relevant fields alongside positions — see `rotate_qm7_quantities` in `utils.py` for an example.
 
-6. The next step is to add a model in models.py that can process your dataset. The class name of this model will be used in the config.
+### Step 2: Create a DatasetConfig subclass
 
-7. If you would like to use the task-dependent metric, you also need to add (1) a model that learns to output a canonicalization c(x), (2) a binary classification model that takes as input pairs (c(x), y), and/or (3) a prediction model that takes as input just c(x) and tries to predict y.
+```python
+class MyDatasetConfig(DatasetConfig):
+    def create_dataset(self, dataset_dir, cfg):
+        # Instantiate dataset, compute means/stds if needed
+        base_dataset = MyDataset(root=dataset_dir)
+        means, stds = compute_means_stds(base_dataset)
+        return base_dataset, means, stds
 
-Once this is implemented, there's one final step:
+    def get_label_operator(self, base_dataset, task, transform_operator=None):
+        # Return a callable: data -> (data, label)
+        # Override for task-specific behavior (e.g. predict_g)
+        return base_dataset.label_operator
 
-8. You will need to make new configs for the dataset, the model, and potentially the training (all in the configs directory).
+    def get_criterion(self, task, dataset_cfg, means=None, stds=None):
+        # Return the primary loss (e.g. nn.MSELoss(), nn.CrossEntropyLoss())
+        return nn.MSELoss()
+
+    def get_aux_criteria(self, task, dataset_cfg, means=None, stds=None):
+        # Return a dict of auxiliary metrics: {name: callable(outputs, targets)}
+        return {'MAE': lambda o, t: torch.mean(torch.abs(o - t)).item()}
+
+    def get_split_function(self, dataset_name, dataset_cfg):
+        # Return 'standard' or a custom split name
+        return 'standard'
+```
+
+### Step 3: Register your dataset
+
+```python
+DATASET_REGISTRY['my_new_dataset'] = MyDatasetConfig()
+```
+
+### Step 4: Add a model
+
+Add a model class to `src/dsb/models.py`. The class name of this model will be used in the config.
+
+### Step 5: Add configs
+
+Create config files in `src/dsb/configs/`:
+- `configs/dataset/my_new_dataset.yaml` — dataset parameters (`name`, `task`, `target`, `num_classes`, etc.)
+- `configs/model/my_model.yaml` — model parameters
+- `configs/my_new_dataset_task.yaml` — top-level config combining dataset, model, and training
+
+### Optional: Task-dependent metric
+
+If you would like to use the task-dependent metric, you also need to add (1) a model that learns to output a canonicalization `c(x)`, (2) a binary classification model that takes as input pairs `(c(x), y)`, and/or (3) a prediction model that takes as input just `c(x)` and tries to predict `y`.
 
 ---
 
@@ -249,6 +290,10 @@ Data is based on the QM7b dataset, taken from [this paper](https://www.nature.co
 
 ### Regression
 ```python main.py --config-name=qm7_regression ++training.use_wandb=True model=graphormer ++training.epochs=500 +save_dir=ignore ```
+
+### Tensor Regression (alpha_tensor / quadrupole with E3ConvNet)
+Uses `1x0e+1x2e` irreps output to predict the polarizability tensor in equivariant form. Override `dataset.target=quadrupole` to predict the quadrupole tensor instead.
+```python main.py --config-name=qm7_regression_tensor ++training.use_wandb=False +save_dir=ignore ```
 
 Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` depending on whether you're predicting a scalar or higher-order property. For the group averaged model, use `--config-name=qm7_regression_so3_ave` and set `model_args.output_is_vector: False` for scalar outputs.
 

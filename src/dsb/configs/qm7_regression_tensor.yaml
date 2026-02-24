@@ -1,0 +1,6 @@
+defaults:
+  - _self_
+  - dataset: qm7_regression_tensor
+  - model: e3convnet_qm7
+  - training: qm7_training
+  - pvalue: default_pvalue

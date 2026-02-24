@@ -1,0 +1,29 @@
+defaults:
+  - split_args: full_ds_20_20_80_no_CV
+
+name: "qm7"
+directory_name: "qm7"
+task: "regression"
+randomized_transform: True
+filter_mol: None
+filter_polar: False  # alpha_tensor/quadrupole defined for all molecules
+detection_args:
+  transformed_class_balance: 0.5
+augment_args:
+  do_augment: False
+  canonicalize_all: True
+  canonicalize: 0.0
+  canonicalize_method: 'closest'
+  transform: 0.0
+  transform_first: False
+  train: False
+  val: False
+  test: False
+split_args:
+  split_type: "random"
+num_classes: 6        # 1x0e + 1x2e = 1 + 5 irreps components
+num_inputs: 18
+num_inputs_without_pos: 1
+max_nodes: 23
+target: "alpha_tensor"  # can override with dataset.target=quadrupole
+to_irreps: true         # labels in irreps space to match e3convnet output (1x0e+1x2e)

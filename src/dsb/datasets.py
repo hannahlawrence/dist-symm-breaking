@@ -211,7 +211,7 @@ class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
     Loads data directly from .xyz files into list.  
     
     """
-    def __init__(self, file_dir, pattern = "molecule*.xyz", transform=None, pre_transform=None, filter_polar = False,filter_low_symm = False):
+    def __init__(self, file_dir, pattern = "molecule*.xyz", transform=None, pre_transform=None, filter_polar = False,filter_low_symm = False, dataset_cfg=None):
         super().__init__()
         self.file_dir = file_dir
         self.files = sorted(glob(os.path.join(self.file_dir,pattern)))
@@ -222,15 +222,20 @@ class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
             )
         if filter_polar:
             self.files = [f for f in self.files if np.linalg.norm(utils.parse_qm7_xyz_to_data(f)['dipole']) > 0.1]
-            print(f'Filtered {len(self.files)} files with nonzero dipoles from {len(glob(os.path.join(self.file_dir,pattern)))} total files.') 
+            print(f'Filtered {len(self.files)} files with nonzero dipoles from {len(glob(os.path.join(self.file_dir,pattern)))} total files.')
         ### TODO implement this tomorrow
         if filter_low_symm:
             pass
         self.data_list = [utils.parse_qm7_xyz_to_data(f) for f in self.files]
         self.transform = transform
-        
+
         # Compute fixed quaternions once
         self.fixed_quats = utils.get_fixed_quaternions()
+
+        # Store config and compute means/stds (mirrors QM9Wrapper.initialize_qm9_operators)
+        self.dataset_cfg = dataset_cfg
+        if dataset_cfg is not None:
+            self.means, self.stds = utils.get_qm7_means_stds(self, dataset_cfg.target)
 
     def __len__(self):
         return len(self.data_list)
@@ -266,7 +271,9 @@ class QM7TensorDataset(torch_geometric.data.Dataset, BaseDataset):
     def label_operator(self, data):
         if isinstance(data, (list, tuple)) and len(data) == 2:
             return data
-        return data, None
+        target = self.dataset_cfg.target
+        to_irreps = getattr(self.dataset_cfg, 'to_irreps', False)
+        return utils.get_label_from_qm7_element(data, self.means, self.stds, target=target, to_irreps=to_irreps)
 
     def transform_operator(self, data, idx):
         if getattr(self.dataset_cfg, 'randomized_transform', False):
@@ -1578,16 +1585,35 @@ class QM7DatasetConfig(DatasetConfig):
     
     def create_dataset(self, dataset_dir: str, cfg: Any) -> Tuple[Any, Optional[Any], Optional[Any]]:
         dataset_cfg = cfg.dataset
-        base_dataset = QM7TensorDataset(file_dir=dataset_dir, filter_polar=dataset_cfg.filter_polar)
-        means, stds = utils.get_qm7_means_stds(base_dataset, dataset_cfg.target)
-        return base_dataset, means, stds
-    
+        base_dataset = QM7TensorDataset(file_dir=dataset_dir, filter_polar=dataset_cfg.filter_polar, dataset_cfg=dataset_cfg)
+        return base_dataset, base_dataset.means, base_dataset.stds
+
+    def get_label_operator(self, base_dataset, task, transform_operator=None):
+        if task == 'predict_g':
+            if not hasattr(base_dataset, 'fixed_quats'):
+                base_dataset.fixed_quats = utils.get_fixed_quaternions()
+            return lambda data: utils.get_label_g_from_gx(
+                data,
+                lambda d, idx: utils.randomized_rotation_qm7(d, idx, base_dataset.fixed_quats, return_g=True)
+            )
+        return base_dataset.label_operator
+
     def get_criterion(self, task: str, dataset_cfg: Any, means=None, stds=None) -> nn.Module:
+        if task == 'predict_g':
+            angle_loss = lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=False)
+            if hasattr(dataset_cfg, 'angle_loss') and dataset_cfg.angle_loss:
+                return angle_loss
         return nn.MSELoss()
-    
+
     def get_aux_criteria(self, task: str, dataset_cfg: Any, means=None, stds=None) -> Dict[str, callable]:
+        if task == 'predict_g':
+            return {
+                'MAE': lambda outputs, targets: utils.qm9_regression_mae(outputs, targets, means=None, stds=None, normalize=False),
+                'rot_angle': lambda outputs, targets: utils.rotation_error(outputs, targets, to_float=True)
+            }
+
         target = dataset_cfg.target
-        
+
         if target == 'dipole':
             return {
                 'MAE_x': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds)[0].item(),
@@ -1597,15 +1623,22 @@ class QM7DatasetConfig(DatasetConfig):
                 'MAE_vector_norm': lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item()
             }
         elif target == 'alpha_tensor' or target == 'quadrupole':
+            from_irreps = getattr(dataset_cfg, 'to_irreps', False)
+            if from_irreps:
+                # irreps model: convert irreps → [xx,yy,zz,xy,xz,yz] before taking norm
+                tensor_norm_fn = lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs, outputs.device, to_irreps=False) - utils.get_e3nn_matrix(targets, targets.device, to_irreps=False), dim=1)).item()
+            else:
+                # Cartesian model: outputs already in [xx,yy,zz,xy,xz,yz], norm directly
+                tensor_norm_fn = lambda outputs, targets: torch.mean(torch.norm(outputs - targets, dim=1)).item()
             return {
-                'MAE_xx': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[0].item(),
-                'MAE_yy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[1].item(),
-                'MAE_zz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[2].item(),
-                'MAE_xy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[3].item(),
-                'MAE_xz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[4].item(),
-                'MAE_yz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)[5].item(),
-                'MAE_mean_component': lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=True)).item(),
-                'MAE_tensor_norm': lambda outputs, targets: torch.mean(torch.norm(utils.get_e3nn_matrix(outputs, outputs.device, to_irreps=False) - utils.get_e3nn_matrix(targets, targets.device, to_irreps=False), dim=1)).item()
+                'MAE_xx': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[0].item(),
+                'MAE_yy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[1].item(),
+                'MAE_zz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[2].item(),
+                'MAE_xy': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[3].item(),
+                'MAE_xz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[4].item(),
+                'MAE_yz': lambda outputs, targets: utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)[5].item(),
+                'MAE_mean_component': lambda outputs, targets: torch.mean(utils.qm7_regression_mae(outputs, targets, means, stds, from_irreps=from_irreps)).item(),
+                'MAE_tensor_norm': tensor_norm_fn,
             }
         elif target == 'alpha_iso' or target == 'alpha_aniso':
             return {

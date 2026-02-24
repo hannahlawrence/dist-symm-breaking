@@ -1408,10 +1408,12 @@ def randomized_rotation(data, idx, fixed_quaternions, return_g=False):
     else:
         return new_data
 
-def randomized_rotation_qm7(data, idx, fixed_quaternions):
+def randomized_rotation_qm7(data, idx, fixed_quaternions, return_g=False):
     total = len(fixed_quaternions)
     id_use = int(torch.randint(total, (1,)))
     new_data = rotate_qm7_quantities(data, fixed_quaternions[id_use])
+    if return_g:
+        return new_data, R.from_quat(fixed_quaternions[id_use])
     return new_data
 
 
