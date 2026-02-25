@@ -289,19 +289,19 @@ Note that we use the ordinary QM9 dataset from torch geometric for this experime
 Data is based on the QM7b dataset, taken from [this paper](https://www.nature.com/articles/s41597-019-0157-8) that calculated response properties at varying levels of DFT accuracy. Data can be downloaded from https://archive.materialscloud.org/record/2019.0002/v3 (CCSD_daDZ.tar.gz). Untar the resulting .xyz files into `$DATA_DIR/qm7/`.
 
 ### Regression
-```python main.py --config-name=qm7_regression ++training.use_wandb=True model=graphormer ++training.epochs=500 +save_dir=ignore ```
+```python main.py --config-name=qm7_regression ++training.use_wandb=True model=graphormer ++training.epochs=500 ++save_dir=ignore ```
 
 ### Tensor Regression (alpha_tensor / quadrupole with E3ConvNet)
 Uses `1x0e+1x2e` irreps output to predict the polarizability tensor in equivariant form. Override `dataset.target=quadrupole` to predict the quadrupole tensor instead.
-```python main.py --config-name=qm7_regression_tensor ++training.use_wandb=False +save_dir=ignore ```
+```python main.py --config-name=qm7_regression_tensor ++training.use_wandb=False ++save_dir=ignore ```
 
 Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` depending on whether you're predicting a scalar or higher-order property. For the group averaged model, use `--config-name=qm7_regression_so3_ave` and set `model_args.output_is_vector: False` for scalar outputs.
 
 For non-equivariant models (e.g. Graphormer), set `++dataset.to_irreps=false` so labels stay in flat `[xx, yy, zz, xy, xz, yz]` format instead of irreps format. The output size remains 6 either way.
-```python main.py --config-name=qm7_regression_tensor model=graphormer ++dataset.to_irreps=false ++training.use_wandb=False +save_dir=ignore ```
+```python main.py --config-name=qm7_regression_tensor model=graphormer ++dataset.to_irreps=false ++training.use_wandb=False ++save_dir=ignore ```
 
 For dipole prediction with e3convnet, use `irreps_out=1x1o` (odd-parity vector, 3 components) and set `num_classes=3`. Note that `to_irreps` has no effect on dipole — the label is always a flat 3-vector.
-```python main.py --config-name=qm7_regression_tensor ++dataset.target=dipole ++dataset.num_classes=3 ++model.model_args.irreps_out=1x1o ++training.use_wandb=False +save_dir=ignore ```
+```python main.py --config-name=qm7_regression_tensor ++dataset.target=dipole ++dataset.num_classes=3 ++dataset.filter_polar=true ++model.model_args.irreps_out=1x1o ++training.use_wandb=False ++save_dir=ignore ```
 
 ### Task-Independent Detection Metric
 ```python main.py --config-name=qm7_detection ++save_dir=ignore```
@@ -327,7 +327,7 @@ DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c tr
 
 ### Task-dependent detection metric
 <pre>
-DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c_y training=modelnet_training ++model.++training.epochs=1200
+DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c_y training=modelnet_training ++training.epochs=1200
 </pre>
 
 ### Classification Task
