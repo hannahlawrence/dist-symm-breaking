@@ -314,10 +314,18 @@ For dipole prediction with e3convnet, use `irreps_out=1x1o` (odd-parity vector, 
 
 ## ModelNet40
 
+**Data setup**: PyTorch Geometric downloads and processes ModelNet40 automatically on first run. Just set `DATA_DIR` to a writable directory — no manual download needed.
+
+On first run, PyG will:
+1. Download `ModelNet40.zip` (~400 MB) from `modelnet.cs.princeton.edu`
+2. Process all 12,311 meshes into `$DATA_DIR/modelnet/processed/` (~7.4 GB total)
+
+This one-time processing step takes **15–20 minutes** (longer over NFS). Subsequent runs load the cached `.pt` files and start quickly.
+
 ### Task-independent metric
 
 <pre>
-DATA_DIR=...  python main.py dataset=modelnet_detection model=transformer_for_modelnet training=modelnet_training ++training.epochs=30
+python main.py dataset=modelnet_detection model=transformer_for_modelnet training=modelnet_training ++training.epochs=30
 </pre>
 
 ### Direct prediction task-dependent metric

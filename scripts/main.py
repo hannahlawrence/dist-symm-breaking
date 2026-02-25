@@ -316,9 +316,9 @@ def get_train_test_inds(dataset_len, dataset_cfg, random_state=0):
         train_indices, test_indices = train_test_split(range(dataset_len), test_size=dataset_cfg.split_args.test_prop, random_state=random_state)
     else:
         if "use_predefined_splits" in dataset_cfg.split_args and dataset_cfg.split_args.use_predefined_splits:
-            test_indices_df = pd.read_csv(dataset_cfg.split_args.test_indices, header=None)
+            test_indices_df = pd.read_csv(hydra.utils.to_absolute_path(dataset_cfg.split_args.test_indices), header=None)
             test_indices = test_indices_df[0].tolist()
-            train_indices_df = pd.read_csv(dataset_cfg.split_args.train_indices, header=None)
+            train_indices_df = pd.read_csv(hydra.utils.to_absolute_path(dataset_cfg.split_args.train_indices), header=None)
             train_indices = train_indices_df[0].tolist()
         else:
             random.seed(random_state)

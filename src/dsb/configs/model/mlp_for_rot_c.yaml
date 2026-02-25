@@ -1,5 +1,4 @@
 name: "CustomMLP"
-# NON-FUNCTIONAL! do not use right now
 model_args:
   input_features: 9
   output_features: ${dataset.num_classes}

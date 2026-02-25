@@ -27,8 +27,8 @@ max_nodes: 21 #largest molecule is aspirin with 21 nodes
 split_args:
   use_full_dataset: False
   use_predefined_splits: True
-  train_indices: "configs/dataset/md17_splits/index_train_01.csv"
-  test_indices: "configs/dataset/md17_splits/index_test_01.csv"
+  train_indices: "../src/dsb/configs/dataset/md17_splits/index_train_01.csv"
+  test_indices: "../src/dsb/configs/dataset/md17_splits/index_test_01.csv"
   subset_size: 1000 #1000 
   train_prop: 0.8 # defined relative to the subset
   test_prop: 0.2 # must add to 1

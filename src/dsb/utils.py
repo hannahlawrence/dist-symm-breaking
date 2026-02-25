@@ -348,15 +348,25 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
             r = points[i]
             m = masses[i]
             I += m * (torch.dot(r, r) * torch.eye(3, device=points.device) - torch.outer(r, r))
-        
-        # Diagonalize inertia tensor
-        eigvals, eigvecs = torch.linalg.eigh(I)
-        idx = torch.argsort(eigvals)  # ascending
-        R = eigvecs[:, idx]
 
-        # Make it a proper rotation
+        # Diagonalize inertia tensor (eigh returns eigvals in ascending order)
+        eigvals, eigvecs = torch.linalg.eigh(I)
+        R = eigvecs
+
+        # Fix sign ambiguity via third moment of mass distribution along each axis.
+        # First moment is zero (molecule is centered), second moment is the eigenvalue
+        # (always positive), so the third moment (skewness) is the lowest-order quantity
+        # that distinguishes sign. For symmetric axes the third moment is zero, but in
+        # those cases the sign doesn't affect any task-relevant prediction.
+        for col in range(3):
+            projections = points @ R[:, col]  # shape [N]
+            third_moment = torch.sum(masses * projections ** 3)
+            if third_moment < 0:
+                R[:, col] *= -1
+
+        # Ensure proper rotation (det=+1)
         if torch.det(R) < 0:
-            R[:, 2] *= -1 
+            R[:, 2] *= -1
 
     elif method == 'pointgroup':
         # Note for C1 (a significant part of the dataset), this does nothing
