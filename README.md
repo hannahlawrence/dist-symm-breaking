@@ -297,6 +297,12 @@ Uses `1x0e+1x2e` irreps output to predict the polarizability tensor in equivaria
 
 Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` depending on whether you're predicting a scalar or higher-order property. For the group averaged model, use `--config-name=qm7_regression_so3_ave` and set `model_args.output_is_vector: False` for scalar outputs.
 
+For non-equivariant models (e.g. Graphormer), set `++dataset.to_irreps=false` so labels stay in flat `[xx, yy, zz, xy, xz, yz]` format instead of irreps format. The output size remains 6 either way.
+```python main.py --config-name=qm7_regression_tensor model=graphormer ++dataset.to_irreps=false ++training.use_wandb=False +save_dir=ignore ```
+
+For dipole prediction with e3convnet, use `irreps_out=1x1o` (odd-parity vector, 3 components) and set `num_classes=3`. Note that `to_irreps` has no effect on dipole — the label is always a flat 3-vector.
+```python main.py --config-name=qm7_regression_tensor ++dataset.target=dipole ++dataset.num_classes=3 ++model.model_args.irreps_out=1x1o ++training.use_wandb=False +save_dir=ignore ```
+
 ### Task-Independent Detection Metric
 ```python main.py --config-name=qm7_detection ++save_dir=ignore```
 
