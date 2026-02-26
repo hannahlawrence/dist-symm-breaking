@@ -368,6 +368,36 @@ def get_canonical_rotation_matrix_qm7(data, method='closest'):
         if torch.det(R) < 0:
             R[:, 2] *= -1
 
+    elif method == 'nuclear_quadrupole':
+        # Canonical frame from the charge-weighted second moment tensor:
+        #   M_ij = sum_k Z_k * r_ki * r_kj
+        # This shares eigenvectors with the traceless nuclear quadrupole tensor
+        #   Q_ij = sum_k Z_k * (3 r_ki r_kj - delta_ij |r_k|^2)
+        # but M is always positive semidefinite, making eigendecomposition stable.
+        # Using nuclear charge (Z_k) instead of mass captures the charge distribution
+        # that directly determines the electronic quadrupole moment.
+        charges = data.z.float().to(points.device)  # shape [N], atomic numbers
+
+        M = torch.zeros(3, 3, device=points.device)
+        for i in range(points.shape[0]):
+            r = points[i]
+            M += charges[i] * torch.outer(r, r)
+
+        # eigh returns eigvals in ascending order (least to most charge spread)
+        eigvals, eigvecs = torch.linalg.eigh(M)
+        R = eigvecs
+
+        # Fix sign ambiguity via third moment of charge distribution along each axis
+        for col in range(3):
+            projections = points @ R[:, col]  # shape [N]
+            third_moment = torch.sum(charges * projections ** 3)
+            if third_moment < 0:
+                R[:, col] *= -1
+
+        # Ensure proper rotation (det=+1)
+        if torch.det(R) < 0:
+            R[:, 2] *= -1
+
     elif method == 'pointgroup':
         # Note for C1 (a significant part of the dataset), this does nothing
         # For now, try this, and then make more physically informed? idk
