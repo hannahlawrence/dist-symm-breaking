@@ -82,7 +82,7 @@ def train_model(model, dataloaders, criterion, optimizer, dataset_cfg, save_dir=
                     # apply canon just to x
                     data = apply_canon_just_to_data(canon_model, data)
 
-            outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
+            outputs = model(data) # pass in all args; model's specific forward pass should ignore extra args via **kwargs
 
             loss = criterion(outputs, expected) 
 
@@ -232,7 +232,7 @@ def evaluate_model(model, val_loader, criterion, aux_criteria, dataset_cfg, devi
                     # apply canon just to x
                     data = apply_canon_just_to_data(canon_model, data)
 
-            outputs = model(data, dataset_type=dataset_type,filter_mol=filter_mol)
+            outputs = model(data)
 
             for ac_name, aux_criterion in aux_criteria.items():
                 epoch_val_criteria[ac_name] += aux_criterion(outputs, expected)

@@ -6,6 +6,6 @@ num_workers: 16
 print_every: 1
 verbose: True
 use_wandb: False
-split_seed: 1 # for determining train/val/test split
-training_seed: 1 # for randomness from training
+split_seed: 0 # for determining train/val/test split
+training_seed: 100 # for randomness from training
 load_checkpoint_path: None

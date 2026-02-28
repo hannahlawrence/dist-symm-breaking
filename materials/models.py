@@ -22,6 +22,7 @@ import e3tools.nn
 from typing import Callable, Tuple
 from torch import Tensor
 from torch_geometric.nn import knn_graph
+from torch_geometric.data import Batch
 
 torch._C._jit_set_profiling_mode(False)
 torch._C._jit_set_profiling_executor(False)
@@ -413,7 +414,6 @@ class TransformerForModelNet(nn.Module):
         )
         self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
 
-        # pooling layer??
         # self.pooling = nn.Linear(hidden_dim, hidden_dim)
 
         # output layer
@@ -628,8 +628,11 @@ class E3ConvNet(nn.Module):
         )
 
     @torch._dynamo.disable
-    def process_input(data):
-        data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+    def process_input(self, data):
+        if data.edge_index is None:
+            data.edge_index = e3tools.radius_graph(data.pos,5.0,data.batch)
+        if not hasattr(data, 'z') or data.z is None:
+            data.z = torch.ones(data.pos.shape[0], dtype=torch.long).to(data.pos.device).detach()
         return data
 
     def forward(
@@ -639,7 +642,7 @@ class E3ConvNet(nn.Module):
     ) -> Dict[str, torch.Tensor]:
         """Forward pass of the E3Conv model."""
 
-        #data = self.process_input(data)
+        data = self.process_input(data)
 
         # Extract edge attributes.
         pos = data["pos"]
@@ -748,10 +751,25 @@ class E3ConvNetforModelNet(nn.Module):
             irreps_hidden_list=[self.irreps_hidden],
         )
 
+        # Invariant head: map node features to trivial (0e) representations
+        self.invariant_out_dim = kwargs.get('invariant_out_dim', 128)
+        self.num_classes = kwargs.get('num_classes', 40)
+        self.invariant_head = o3.Linear(
+            self.irreps_hidden,
+            f"{self.invariant_out_dim}x0e"
+        )
+        # Classification head on graph-level invariant features
+        self.classifier = nn.Sequential(
+            nn.Linear(self.invariant_out_dim, self.invariant_out_dim),
+            nn.ReLU(),
+            nn.Linear(self.invariant_out_dim, self.num_classes)
+        )
 
 
+
+    @torch._dynamo.disable
     def process_input(self, data):
-        data.edge_index = knn_graph(data.pos, k=16, batch=data.batch)
+        data.edge_index = data.edge_index
         data.z = torch.ones(data.pos.shape[0], dtype=torch.long).to(data.pos.device).detach()
         return data
 
@@ -794,22 +812,21 @@ class E3ConvNetforModelNet(nn.Module):
         for layer in self.layers:
             node_attr = layer(node_attr, edge_index, edge_attr, edge_sh)
 
-        # Pool over nodes.
-        global_attr = e3tools.scatter(
-            node_attr,
+        # Map node features to rotation-invariant scalars (trivial reps)
+        node_scalars = self.invariant_head(node_attr)  # [num_nodes_total, invariant_out_dim]
+
+        # Invariant global pooling over nodes per graph
+        global_inv = e3tools.scatter(
+            node_scalars,
             index=data["batch"],
             dim=0,
-            dim_size=data.num_graphs,
-        )
+            dim_size=data.num_graphs
+        )  # [num_graphs, invariant_out_dim]
 
-        global_attr = self.output_head(global_attr)
+        # Classification logits
+        logits = self.classifier(global_inv)
 
-        if self.for_canon:
-            gs_out = safe_gram_schmidt_to_rotation_matrix(global_attr)
-            # reshape?
-            return gs_out
-        else:
-            return global_attr
+        return logits
 
 
 
@@ -1165,6 +1182,495 @@ class Graphormer3D(nn.Module):
         return eng_output#, node_output, node_target_mask
 
 
+class Graphormer3DForModelNet(nn.Module):
+    """
+    Graphormer3D model adapted for ModelNet40 classification task.
+    Designed to work with T.KNNGraph transformed ModelNet data.
+    """
+    def __init__(self,
+                 embed_dim=128,
+                 ffn_embed_dim=128,
+                 attention_heads=8,
+                 input_dropout=0.0,
+                 dropout=0.1,
+                 attention_dropout=0.1,
+                 activation_dropout=0.0,
+                 blocks=4,
+                 layers=6,
+                 num_kernel=32,
+                 num_classes=40,  # ModelNet40 has 40 classes
+                 max_nodes=21,  # ModelNet point cloud size
+                 **kwargs):
+        super().__init__()
+        
+        self.embed_dim = embed_dim
+        self.attention_heads = attention_heads
+        self.blocks = blocks
+        self.layers_num = layers
+        self.num_classes = num_classes
+        self.max_nodes = max_nodes
+        self.input_dropout = input_dropout
+        
+        # For ModelNet, we only have 3D coordinates, no atom types
+        # Use a simple linear layer to embed 3D positions
+        self.pos_encoder = nn.Linear(3, embed_dim)
+        
+        # Transformer encoder layers
+        self.layers = nn.ModuleList([
+            Graphormer3DEncoderLayer(
+                embed_dim,
+                ffn_embed_dim,
+                num_attention_heads=attention_heads,
+                dropout=dropout,
+                attention_dropout=attention_dropout,
+                activation_dropout=activation_dropout,
+            )
+            for _ in range(layers)
+        ])
+        
+        self.final_ln = nn.LayerNorm(embed_dim)
+        
+        # Classification head for ModelNet40
+        self.classifier = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, num_classes)
+        )
+        
+        # Simplified edge feature processing for ModelNet
+        # Since we don't have atom types, we use a single edge type
+        self.gbf = GaussianLayer(num_kernel, 1)  # Only one edge type
+        self.bias_proj = NonLinear(num_kernel, attention_heads)
+        self.edge_proj = nn.Linear(num_kernel, embed_dim)
+    
+    def forward(self, data, **kwargs):
+        # Preprocess ModelNet data using to_dense_batch
+        x, mask = preprocess(data, dataset_type='modelnet', max_nodes=self.max_nodes)
+        
+        # x shape: [batch_size, max_nodes, 3] - 3D coordinates
+        # mask shape: [batch_size, max_nodes] - indicates valid points
+        pos = x  # [batch_size, num_points, 3]
+        # print('pos', pos.shape)
+        padding_mask = ~mask  # True for padding positions
+        
+        n_graph, n_node = pos.size()[:2]
+        
+        # Compute pairwise distances and edge features
+        delta_pos = pos.unsqueeze(1) - pos.unsqueeze(2)  # [batch, n, n, 3]
+        dist = delta_pos.norm(dim=-1)  # [batch, n, n]
+        # print('dist', dist.shape)
+        delta_pos = delta_pos / (dist.unsqueeze(-1) + 1e-5)  # Normalize direction
+        
+        # For ModelNet, we don't have atom types, so use a single edge type
+        edge_type = torch.zeros(n_graph, n_node, n_node, dtype=torch.long, device=pos.device)
+        
+        # Compute Gaussian basis functions for edge features
+        gbf_feature = self.gbf(dist.long(), edge_type.long())
+        edge_features = gbf_feature.masked_fill(
+            padding_mask.unsqueeze(1).unsqueeze(-1), 0.0
+        )
+        
+        # Node features: position encoding + edge features
+        pos_embedding = self.pos_encoder(pos)  # [batch, n, embed_dim]
+        edge_embedding = self.edge_proj(edge_features.sum(dim=-2))  # [batch, n, embed_dim]
+        graph_node_feature = pos_embedding + edge_embedding
+        
+        # Apply input dropout
+        output = F.dropout(graph_node_feature, p=self.input_dropout, training=self.training)
+        output = output.transpose(0, 1).contiguous()  # [n, batch, embed_dim]
+        
+        # Compute attention bias from edge features
+        graph_attn_bias = self.bias_proj(gbf_feature).permute(0, 3, 1, 2).contiguous()
+        graph_attn_bias.masked_fill_(
+            padding_mask.unsqueeze(1).unsqueeze(2), float("-inf")
+        )
+        graph_attn_bias = graph_attn_bias.view(-1, n_node, n_node)
+        
+        # Apply multiple blocks of transformer layers
+        for _ in range(self.blocks):
+            for enc_layer in self.layers:
+                output = enc_layer(output, attn_bias=graph_attn_bias)
+        
+        # Final layer norm
+        output = self.final_ln(output)
+        output = output.transpose(0, 1)  # [batch, n, embed_dim]
+        
+        # Global average pooling over nodes
+        # Use mask to ignore padding positions
+        masked_output = output * mask.unsqueeze(-1).float()
+        pooled = masked_output.sum(dim=1) / mask.sum(dim=1, keepdim=True).float()  # [batch, embed_dim]
+        
+        # Classification
+        logits = self.classifier(pooled)  # [batch, num_classes]
+        
+        return logits
+
+
+
+class Graphormer3D_SO3Ave_for_ModelNet(Graphormer3DForModelNet):
+    def __init__(self, n_rotations: int = 10, output_is_vector: bool = False, embed_dim=128, ffn_embed_dim=128, attention_heads=8, input_dropout=0.0, dropout=0.1, attention_dropout=0.1, activation_dropout=0.0, blocks=4, layers=6, num_kernel=32, num_classes=40, max_nodes=21):
+        """
+        Wraps a Graphormer3D model and applies SO(3) frame averaging at inference time.
+
+        Args:
+            base_model (nn.Module): The original Graphormer3D model.
+            n_rotations (int): Number of random SO(3) rotations to average over.
+            output_is_vector (bool): If True, treats the output as a 3D vector and rotates it back before averaging.
+        """
+        super().__init__(embed_dim=embed_dim, ffn_embed_dim=ffn_embed_dim, attention_heads=attention_heads, input_dropout=input_dropout, dropout=dropout, attention_dropout=attention_dropout, activation_dropout=activation_dropout, blocks=blocks, layers=layers, num_kernel=num_kernel, num_classes=num_classes, max_nodes=max_nodes)
+        self.n_rotations = n_rotations
+        self.output_is_vector = output_is_vector
+
+    def forward(self, data, **kwargs):
+        """
+        Forward pass with SO(3) frame averaging.
+        Args:
+            data: Dictionary or data object containing `x`, where x[:,:,1:4] are 3D positions.
+            kwargs: Additional args passed to the base model.
+        Returns:
+            Tensor of shape (B, output_dim)
+        """
+        device = next(super().parameters()).device
+
+        # Sample random SO(3) rotations
+        rotations = utils.sample_random_rotations(self.n_rotations).to(device)  # (n_rot, 3, 3)
+
+        outputs = []
+        
+        for rot in rotations:
+            # Rotate positions
+            pos_rot = torch.matmul(data.pos, rot.T)  # (total_nodes, 3)
+
+            data_rot = Batch()
+            for key in data.keys():
+                if key == 'pos':
+                    data_rot[key] = pos_rot
+                else:
+                    data_rot[key] = data[key]
+
+            # Forward pass
+            out = super().forward(data_rot, **kwargs)
+
+            # Rotate output back if it's a vector
+            # if self.output_is_vector:
+            #     if out.ndim == 2:  # (B, 3)
+            #         out = torch.matmul(out, rot)
+            #     elif out.ndim == 3:  # (B, N, 3)
+            #         out = torch.matmul(out, rot)
+
+            outputs.append(out)
+
+        outputs = torch.stack(outputs, dim=0)  # (n_rot, B, ...)
+        return outputs.mean(dim=0)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#not use this one
+class Graphormer3DForModelNetKNN(nn.Module):
+    """
+    Graphormer3D model for ModelNet40 classification that properly uses T.KNNGraph edge information.
+    This version avoids the O(n²) memory overhead by only computing features for actual edges.
+    OPTIMIZED VERSION for faster training.
+    """
+    def __init__(self,
+                 embed_dim=128,
+                 ffn_embed_dim=128,
+                 attention_heads=8,
+                 input_dropout=0.0,
+                 dropout=0.1,
+                 attention_dropout=0.1,
+                 activation_dropout=0.0,
+                 blocks=2,  
+                 layers=3,  
+                 num_kernel=16,  
+                 num_classes=40,  
+                 max_nodes=1024,  
+                 **kwargs):
+        super().__init__()
+        
+        self.embed_dim = embed_dim
+        self.attention_heads = attention_heads
+        self.blocks = blocks
+        self.layers_num = layers
+        self.num_classes = num_classes
+        self.max_nodes = max_nodes
+        self.input_dropout = input_dropout
+        
+        # Position encoder for 3D coordinates
+        self.pos_encoder = nn.Linear(3, embed_dim)
+        
+        # Transformer encoder layers
+        self.layers = nn.ModuleList([
+            Graphormer3DEncoderLayer(
+                embed_dim,
+                ffn_embed_dim,
+                num_attention_heads=attention_heads,
+                dropout=dropout,
+                attention_dropout=attention_dropout,
+                activation_dropout=activation_dropout,
+            )
+            for _ in range(layers)
+        ])
+        
+        self.final_ln = nn.LayerNorm(embed_dim)
+        
+        # Classification head
+        self.classifier = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, num_classes)
+        )
+        
+        # Edge feature processing - only for actual edges
+        self.gbf = GaussianLayer(num_kernel, 1)  # Single edge type for ModelNet
+        self.bias_proj = NonLinear(num_kernel, attention_heads)
+        self.edge_proj = nn.Linear(num_kernel, embed_dim)
+        
+        # Learnable edge embedding for attention bias
+        self.edge_embedding = nn.Parameter(torch.randn(1, attention_heads, 1, 1))
+    
+    def forward(self, data, **kwargs):
+        # Get dense batch format
+        x, mask = preprocess(data, dataset_type='modelnet', max_nodes=self.max_nodes)
+        
+        # Extract positions and batch info
+        pos = x  # [batch_size, num_points, 3]
+        padding_mask = ~mask  # True for padding positions
+        batch_size, n_node = pos.size()[:2]
+        
+        # Get edge information from T.KNNGraph
+        if hasattr(data, 'edge_index') and data.edge_index is not None:
+            edge_index = data.edge_index  # [2, num_edges]
+            batch = data.batch  # [total_nodes]
+            
+            # Debug information (commented out for production)
+            # print(f"Debug: edge_index shape: {edge_index.shape}, batch shape: {batch.shape}")
+            # print(f"Debug: edge_index max: {edge_index.max().item()}, batch max: {batch.max().item()}")
+            # print(f"Debug: batch_size: {batch_size}, n_node: {n_node}")
+            
+            # Convert sparse edge_index to dense adjacency matrix for this batch
+            adj_matrix = self._sparse_to_dense_adj(edge_index, batch, batch_size, n_node, pos.device)
+            
+            # Compute edge features only for existing edges
+            edge_features, edge_distances = self._compute_edge_features(pos, adj_matrix, padding_mask)
+            
+        else:
+            # Fallback: create a simple k-NN graph if no edge_index provided
+            adj_matrix = self._create_knn_adjacency(pos, k=20, padding_mask=padding_mask)
+            edge_features, edge_distances = self._compute_edge_features(pos, adj_matrix, padding_mask)
+        
+        # Node features: position encoding + aggregated edge features
+        pos_embedding = self.pos_encoder(pos)  # [batch, n, embed_dim]
+        edge_embedding = self.edge_proj(edge_features)  # [batch, n, embed_dim]
+        graph_node_feature = pos_embedding + edge_embedding
+        
+        # Apply input dropout
+        output = F.dropout(graph_node_feature, p=self.input_dropout, training=self.training)
+        output = output.transpose(0, 1).contiguous()  # [n, batch, embed_dim]
+        
+        # Compute attention bias from edge information
+        graph_attn_bias = self._compute_attention_bias(adj_matrix, edge_distances, padding_mask)
+        
+        # Apply multiple blocks of transformer layers
+        for _ in range(self.blocks):
+            for enc_layer in self.layers:
+                output = enc_layer(output, attn_bias=graph_attn_bias)
+        
+        # Final layer norm
+        output = self.final_ln(output)
+        output = output.transpose(0, 1)  # [batch, n, embed_dim]
+        
+        # Global average pooling over nodes
+        masked_output = output * mask.unsqueeze(-1).float()
+        pooled = masked_output.sum(dim=1) / mask.sum(dim=1, keepdim=True).float()  # [batch, embed_dim]
+        
+        # Classification
+        logits = self.classifier(pooled)  # [batch, num_classes]
+        
+        return logits
+    
+    def _sparse_to_dense_adj(self, edge_index, batch, batch_size, n_node, device):
+        """Convert sparse edge_index to dense adjacency matrix - FIXED VERSION."""
+        adj_matrix = torch.zeros(batch_size, n_node, n_node, device=device)
+        
+        # Ensure edge_index and batch are on the same device
+        edge_index = edge_index.to(device)
+        batch = batch.to(device)
+        
+        # Check for valid indices
+        max_node_idx = edge_index.max().item()
+        if max_node_idx >= len(batch):
+            print(f"Warning: edge_index contains node index {max_node_idx} but batch only has {len(batch)} nodes")
+            return adj_matrix
+        
+        # OPTIMIZATION: Vectorized approach instead of nested loops
+        for i in range(batch_size):
+            # Find nodes belonging to graph i
+            graph_mask = (batch == i)
+            graph_nodes = torch.where(graph_mask)[0]
+            
+            if len(graph_nodes) == 0:
+                continue
+                
+            # Create mapping from global to local indices
+            max_global_idx = graph_nodes.max().item()
+            global_to_local = torch.zeros(max_global_idx + 1, dtype=torch.long, device=device)
+            global_to_local[graph_nodes] = torch.arange(len(graph_nodes), device=device)
+            
+            # Filter edges belonging to this graph with bounds checking
+            src_nodes = edge_index[0]
+            dst_nodes = edge_index[1]
+            
+            # Check bounds before indexing
+            valid_src = (src_nodes < len(batch)) & (src_nodes >= 0)
+            valid_dst = (dst_nodes < len(batch)) & (dst_nodes >= 0)
+            valid_edges = valid_src & valid_dst
+            
+            if valid_edges.sum() == 0:
+                continue
+                
+            # Filter edges belonging to this graph
+            edge_mask = (batch[src_nodes[valid_edges]] == i) & (batch[dst_nodes[valid_edges]] == i)
+            if edge_mask.sum() == 0:
+                continue
+                
+            # Get valid edge indices
+            valid_edge_indices = torch.where(valid_edges)[0][edge_mask]
+            
+            # Get local indices for edges
+            local_src = global_to_local[src_nodes[valid_edge_indices]]
+            local_dst = global_to_local[dst_nodes[valid_edge_indices]]
+            
+            # Set adjacency matrix (vectorized)
+            adj_matrix[i, local_src, local_dst] = 1.0
+        
+        return adj_matrix
+    
+    def _create_knn_adjacency(self, pos, k=20, padding_mask=None):
+        """Create k-NN adjacency matrix if no edge_index is provided."""
+        batch_size, n_node = pos.size()[:2]
+        adj_matrix = torch.zeros(batch_size, n_node, n_node, device=pos.device)
+        
+        for i in range(batch_size):
+            # Get valid points for this graph
+            valid_mask = ~padding_mask[i] if padding_mask is not None else torch.ones(n_node, dtype=torch.bool, device=pos.device)
+            valid_pos = pos[i][valid_mask]  # [valid_points, 3]
+            valid_indices = torch.where(valid_mask)[0]
+            
+            if len(valid_pos) == 0:
+                continue
+            
+            # Compute pairwise distances
+            dist_matrix = torch.cdist(valid_pos, valid_pos)  # [valid_points, valid_points]
+            
+            # Get k nearest neighbors (excluding self)
+            _, knn_indices = torch.topk(dist_matrix, k=min(k+1, len(valid_pos)), dim=1, largest=False)
+            knn_indices = knn_indices[:, 1:]  # Remove self-connection
+            
+            # Set adjacency matrix
+            for j, neighbors in enumerate(knn_indices):
+                local_j = valid_indices[j]
+                for neighbor in neighbors:
+                    local_neighbor = valid_indices[neighbor]
+                    adj_matrix[i, local_j, local_neighbor] = 1.0
+        
+        return adj_matrix
+    
+    def _compute_edge_features(self, pos, adj_matrix, padding_mask):
+        """Compute edge features only for existing edges - OPTIMIZED VERSION."""
+        batch_size, n_node = pos.size()[:2]
+        
+        # Initialize edge features
+        edge_features = torch.zeros(batch_size, n_node, self.gbf.K, device=pos.device)
+        edge_distances = torch.zeros(batch_size, n_node, n_node, device=pos.device)
+        
+        # OPTIMIZATION: Only compute distances for actual edges, not all pairs
+        edge_mask = adj_matrix.bool()
+        
+        # Process each graph separately to avoid O(n²) computation
+        for i in range(batch_size):
+            valid_mask = ~padding_mask[i]
+            valid_pos = pos[i][valid_mask]  # [valid_points, 3]
+            valid_indices = torch.where(valid_mask)[0]
+            
+            if len(valid_pos) < 2:
+                continue
+            
+            # Get edges for this graph
+            graph_edges = edge_mask[i]
+            
+            # Compute distances only for existing edges
+            for src_idx in range(len(valid_indices)):
+                src_local = valid_indices[src_idx]
+                for dst_idx in range(len(valid_indices)):
+                    dst_local = valid_indices[dst_idx]
+                    
+                    if graph_edges[src_local, dst_local]:
+                        # Compute distance only for this specific edge
+                        dist = torch.norm(valid_pos[src_idx] - valid_pos[dst_idx])
+                        edge_distances[i, src_local, dst_local] = dist
+                        
+                        # Compute simple edge feature without complex GaussianLayer
+                        # Use a simple distance-based feature instead
+                        dist_clamped = torch.clamp(dist, min=0.0, max=10.0)  # Clamp to [0, 10]
+                        
+                        # Create simple distance-based features
+                        # Use a simple encoding: [dist, dist^2, exp(-dist), exp(-dist^2)]
+                        simple_feat = torch.stack([
+                            dist_clamped,
+                            dist_clamped ** 2,
+                            torch.exp(-dist_clamped),
+                            torch.exp(-dist_clamped ** 2)
+                        ])
+                        
+                        # Pad or truncate to match expected feature dimension
+                        if simple_feat.size(0) < self.gbf.K:
+                            # Pad with zeros
+                            padding = torch.zeros(self.gbf.K - simple_feat.size(0), device=pos.device)
+                            simple_feat = torch.cat([simple_feat, padding])
+                        else:
+                            # Truncate
+                            simple_feat = simple_feat[:self.gbf.K]
+                        
+                        edge_features[i, src_local] += simple_feat
+        
+        return edge_features, edge_distances
+    
+    def _compute_attention_bias(self, adj_matrix, edge_distances, padding_mask):
+        """Compute attention bias from edge information."""
+        batch_size, n_node = adj_matrix.size()[:2]
+        
+        # Create attention bias matrix
+        attn_bias = torch.zeros(batch_size, self.attention_heads, n_node, n_node, device=adj_matrix.device)
+        
+        # Set bias for existing edges
+        edge_mask = adj_matrix.bool()
+        
+        # Use learnable edge embedding for connected pairs
+        attn_bias = attn_bias + self.edge_embedding * edge_mask.unsqueeze(1).float()
+        
+        # Set large negative bias for padding positions
+        padding_bias = padding_mask.unsqueeze(1).unsqueeze(2) | padding_mask.unsqueeze(1).unsqueeze(3)
+        attn_bias = attn_bias.masked_fill(padding_bias, float("-inf"))
+        
+        # Reshape for transformer
+        attn_bias = attn_bias.view(-1, n_node, n_node)
+        
+        return attn_bias
+
 
 EPS = 1e-6
 
@@ -1494,3 +2000,5 @@ def graphormer_base_architecture(args):
     args.eng_loss_weight = getattr(args, "eng_loss_weight", 1)
     args.num_kernel = getattr(args, "num_kernel", 32)
     args.num_outputs= getattr(args, "num_outputs", 19)
+
+

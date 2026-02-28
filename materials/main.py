@@ -23,10 +23,11 @@ import time
 from torch.utils.data import Subset
 from pathlib import Path
 import torch_geometric.transforms as T
+from VN_transformer import VNTransformer
 
 import utils 
 import models
-from datasets import MetaPairDetectionDataset,MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
+from datasets import MetaPairDetectionDataset,MetaDetectionDataset, MetaAugmentedDataset, ModelNetDataset, LocalQM9Dataset, EfficientLocalQM9, ToyCircleDataset, SwissRollDataset, AugmentedModelNetDataset, EfficientLocalModelNet #RotatedQM9Dataset, DetectRotatedQM9Dataset, AugmentedQM9Dataset
 
 from train import train_model
 import hydra
@@ -95,7 +96,7 @@ def get_transform_operator(dataset_cfg):
     """
     fixed_quaternions = get_fixed_quaternions() 
     dset_name = dataset_cfg.name 
-    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20' or dset_name == 'modelnet':
+    if 'qm9' in dset_name or dset_name == 'md17' or dset_name == 'oc20' or 'modelnet' in dset_name:
         if "randomized_transform" in dataset_cfg and dataset_cfg.randomized_transform:
             transform_operator = (lambda data, idx: utils.randomized_rotation(data, idx, fixed_quaternions))
         else:
@@ -137,7 +138,7 @@ def get_label_operator(dataset_cfg, base_dataset):
     elif dset_name == 'md17':
         means, stds = utils.get_md17_means_stds(base_dataset)
         label_operator = (lambda data: utils.get_label_from_md17_element(data, means, stds))
-    elif dset_name == 'modelnet':
+    elif "modelnet" in dset_name:
         label_operator = (lambda data: utils.get_label_from_modelnet_element(data))
     elif dset_name == 'oc20':
         ### TODO: fix this, implementation is currently hacky
@@ -211,13 +212,24 @@ def get_dataset(cfg, dataset_dir):
         else:
             base_dataset = QM9(root=dataset_dir)
         means, stds = utils.get_qm9_means_stds(base_dataset,dataset_cfg.target)
-    elif dset_name == 'modelnet':
+    elif 'modelnet' in dset_name:
         # mol_name ="40" or "10"  samplesize = 1024
         transform = T.Compose([
                 T.NormalizeScale(),        
                 T.SamplePoints(dataset_cfg.num_sample_points, include_normals=False),      
             ])
-        base_dataset = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
+        if "graph" in dset_name:
+            transform = T.Compose([
+                T.NormalizeScale(),        
+                T.SamplePoints(dataset_cfg.num_sample_points, include_normals=False), 
+                T.KNNGraph(k=dataset_cfg.num_neighbors)
+            ])
+        ds = ModelNetDataset(root=dataset_dir, name=dataset_cfg.mol_name, transform=transform, classes=dataset_cfg.classes)
+        if 'local' in dset_name:
+            base_dataset = EfficientLocalModelNet(basedataset=ds, specific_file='processed_local_modelnet.pt', num_points_per_shape=dataset_cfg.num_points_per_shape, num_local_points=dataset_cfg.num_local_points)
+        else:
+            base_dataset = ds
+       
         print(len(base_dataset))
     elif dset_name == 'md17':
         base_dataset = MD17(root=dataset_dir, name=dataset_cfg.mol_name)
@@ -383,7 +395,7 @@ def get_datasets_from_inds(absolute_inds, dataset):
     return train_set, val_set, test_set
 
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
-    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or dataset_type == 'modelnet':
+    if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or 'modelnet' in dataset_type:
         dataloader_class = torch_geometric.loader.DataLoader
     else:
         dataloader_class = torch.utils.data.DataLoader
@@ -397,6 +409,7 @@ def get_loaders(datasets, batch_size, num_workers, dataset_type):
     return dataloaders
 
 def get_model(model_cfg):
+
     model_class = getattr(models, model_cfg.name)
     model = model_class(**model_cfg.model_args)
 

@@ -4,4 +4,3 @@ model_args:
   num_heads: 4 #4 for detection, 8 for classification
   num_layers: 4 #4 for detection, 6 for classification
   output_dim: ${dataset.num_classes}
-  

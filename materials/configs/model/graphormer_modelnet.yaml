@@ -1,0 +1,15 @@
+name: "Graphormer3DForModelNet"
+
+model_args:
+  embed_dim: 128
+  ffn_embed_dim: 256
+  attention_heads: 8
+  input_dropout: 0.0
+  dropout: 0.1
+  attention_dropout: 0.1
+  activation_dropout: 0.0
+  blocks: 4
+  layers: 6
+  num_kernel: 32
+  num_classes: 40  # ModelNet40 has 40 classes
+  max_nodes: 512  # ModelNet point cloud size 

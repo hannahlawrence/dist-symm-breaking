@@ -120,9 +120,40 @@ class LocalQM9Dataset(QM9):
 # from torch_geometric.data import Data, Dataset
 #from torch_geometric.utils import subgraph
 class EfficientLocalQM9(torch_geometric.data.Dataset):
-    def __init__(self, root, transform=None, pre_transform=None):
+    def __init__(self, root, transform=None, pre_transform=None, specific_file='small2_processed_qm9.pt'):
         super().__init__(root, transform, pre_transform)
-        self.data_list = torch.load(os.path.join(root, 'small2_processed_qm9.pt'))
+        print(f'loading from {specific_file}')
+        self.root = root
+        self.specific_file = specific_file
+        self.full_file_path = os.path.join(root, specific_file)
+        
+        if not os.path.exists(self.full_file_path):
+            self.generate_data()
+
+        self.data_list = torch.load(self.full_file_path, weights_only=False)
+
+    def generate_data(self):
+        dataset = QM9(root=os.path.join(os.path.dirname(self.root), 'qm9'))
+        dataset_len = len(dataset)
+        some_graphs = []
+        num_nodes_per_graph = 3
+        start = time.time()
+        for i, mol in enumerate(dataset):
+            if counter > 500000:
+                break
+            if i % 1000 == 0 and i>0:
+                elapsed = (time.time() - start) / 60.0
+                estimated_remaining = (elapsed / i) * (dataset_len - i)
+                print(f'{i} {elapsed} min cumulative.    estimated remaining {estimated_remaining} min, or {estimated_remaining/60.0} hours')
+            num_nodes = mol.pos.size(0)
+            for ig in range(num_nodes_per_graph):
+                node_idx = torch.randint(low=0, high=num_nodes, size=(1,))
+                sub_data = utils.get_neighborhood_data(mol, node_idx, idx_to_use=counter)
+                counter += 1
+                some_graphs.append(sub_data)
+
+        # Save the list of processed graphs
+        torch.save(some_graphs, self.full_file_path)
 
     def len(self):
         return len(self.data_list)
@@ -130,6 +161,50 @@ class EfficientLocalQM9(torch_geometric.data.Dataset):
     def get(self, idx):
         return self.data_list[idx]
 
+class EfficientLocalModelNet(torch_geometric.data.Dataset):
+    def __init__(self, basedataset, specific_file='processed_local_modelnet.pt', num_points_per_shape=5, num_local_points=100):
+        super().__init__()
+        self.basedataset = basedataset
+        self.specific_file = specific_file+'_'+str(num_points_per_shape)+'_'+str(num_local_points)
+        self.num_points_per_shape = num_points_per_shape
+        self.num_local_points = num_local_points
+        self.full_file_path = os.path.join(self.basedataset.root, self.specific_file)
+        if not os.path.exists(self.full_file_path):
+            self.generate_data()
+
+        self.data_list = torch.load(self.full_file_path, weights_only=False)
+
+    def generate_data(self):
+ 
+        dataset = self.basedataset
+        dataset_len = len(dataset)
+        some_local_data = []
+        counter = 0
+        start = time.time()
+        
+        for i, shape_data in enumerate(dataset):
+            if counter > 500000:
+                break
+            if i % 100 == 0 and i > 0:
+                elapsed = (time.time() - start) / 60.0
+                estimated_remaining = (elapsed / i) * (dataset_len - i)
+                print(f'{i} {elapsed} min cumulative.    estimated remaining {estimated_remaining} min, or {estimated_remaining/60.0} hours')
+            
+            num_points = shape_data.pos.size(0)
+            for ip in range(self.num_points_per_shape):
+                point_idx = torch.randint(low=0, high=num_points, size=(1,))
+                sub_data = utils.get_neighborhood_data_modelnet(shape_data, point_idx, idx_to_use=counter, k=self.num_local_points)
+                counter += 1
+                some_local_data.append(sub_data)
+
+        torch.save(some_local_data, self.full_file_path)
+
+    def len(self):
+        return len(self.data_list)
+
+    def get(self, idx):
+        return self.data_list[idx]
+    
 class ModelNetDataset(Dataset):
     def __init__(self, root, name='40', transform=None, classes=-1):
         self.root = root
@@ -153,6 +228,14 @@ class ModelNetDataset(Dataset):
         data = self.data[idx]
 
         return data
+
+
+
+
+
+
+
+
 
 
 class MetaDetectionDataset(torch.utils.data.Dataset):

@@ -551,8 +551,9 @@ def preprocess(data, dataset_type = "qm9", max_nodes=29, filter_mol = 'None'):
         return node_features, mask
     elif dataset_type == 'toycircle':
         return data
-    elif dataset_type == 'modelnet':
-        pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=1024)
+    elif 'modelnet' in dataset_type:
+        # print('max_nodes', max_nodes)
+        pos, mask = to_dense_batch(data.pos, batch=data.batch, max_num_nodes=max_nodes)
         return pos, mask
     else:
         raise ValueError(f"unsupported dataset type: {dataset_type}")
@@ -674,6 +675,10 @@ def get_label_from_modelnet_element(data):
     label = label.squeeze()
     return data, label
 
+def sample_random_rotations(n_rotations):
+    """Generate n_rotations random rotation matrices from SO(3)."""
+    from scipy.spatial.transform import Rotation as R
+    return torch.tensor(R.random(n_rotations).as_matrix(), dtype=torch.float32)  # (n_rot, 3, 3)
 
 
 def get_label_from_md17_element(data, means, stds):
@@ -841,6 +846,39 @@ def get_neighborhood_data(data, node_idx, idx_to_use=None, verbose=False):
         print("Neighbors:", neighbor_nodes.tolist())
         print("Subgraph Edges:\n", sub_edge_index)
 
+    return sub_data
+
+def get_neighborhood_data_modelnet(data, point_idx, idx_to_use=None, k=16, verbose=False):
+
+
+    pos = data.pos  # [num_points, 3]
+    num_points = pos.shape[0]
+    
+    center_point = pos[point_idx]  # [3]
+    distances = torch.norm(pos - center_point, dim=1)  # [num_points]
+    _, neighbor_indices = torch.topk(distances, k=min(k, num_points), largest=False)
+    
+    sub_pos = pos[neighbor_indices]  # [k, 3]
+    sub_pos = sub_pos - sub_pos.mean(dim=0, keepdim=True)  
+    sub_x = None
+    if hasattr(data, 'x') and data.x is not None:
+        sub_x = data.x[neighbor_indices]
+    
+    if idx_to_use is None:
+        idx_to_use = data.idx if hasattr(data, 'idx') else 0
+    
+    sub_data = torch_geometric.data.Data(
+        pos=sub_pos,
+        x=sub_x,
+        y=data.y,  
+        idx=idx_to_use
+    )
+    
+    if hasattr(data, 'name'):
+        sub_data.name = data.name
+    if hasattr(data, 'category'):
+        sub_data.category = data.category
+    
     return sub_data
 
 def extract_neighborhood_graphs(data, k=5):
