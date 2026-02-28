@@ -58,7 +58,21 @@ DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c
 </pre>
 
 ## Classification Task
+### Augmentation setting
 <pre>
 #Augmentation setting can be changed at augment_args in dataset config. 
-DATA_DIR=...  python main.py dataset=modelnet_classification model=transformer_for_modelnet training=modelnet_training ++model.hidden_dim=256 ++model.num_heads=8  ++model.num_layers=6   ++training.epochs=300 ++training.batch_size=128
+DATA_DIR=...  python main.py dataset=modelnet_classification model=graphormer_modelnet training=modelnet_training ++training.epochs=300 ++training.batch_size=16
 </pre>
+
+### Equivariant setting 
+<pre>
+#Set augmentation of train, val and test to be False in dataset config. 
+DATA_DIR=...  python main.py dataset=modelnetgraph_classification model=e3convnet_modelnet training=modelnet_training ++training.epochs=300 ++training.batch_size=16 ++training.learning_rate=1e-3
+</pre>
+
+### Group average setting 
+<pre>
+#Set augmentation of train, val and test to be False in dataset config. 
+DATA_DIR=...  python main.py dataset=modelnet_classification model=graphormer_so3ave_modelnet training=modelnet_training ++training.epochs=300 ++training.batch_size=8 
+</pre>
+
