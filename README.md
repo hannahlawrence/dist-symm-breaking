@@ -221,11 +221,11 @@ Note that the train- and test-time augmentations can be toggled on or off, as sh
 
 ### Task-Dependent Detection Metric
 
-```python main.py --config-name=swiss_roll_task_detection ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+```python main.py --config-name=swiss_roll_task_detection ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ### Task-Dependent Prediction Metric
 
-```python main.py --config-name=swiss_roll_task_direct ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+```python main.py --config-name=swiss_roll_task_direct ++dataset.prob=1.0 ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ## MNIST
 
@@ -241,11 +241,11 @@ To run the group averaged model, use the config ```mnist_classification_c4_av```
 
 ### Task-Dependent Detection Metric
 
-```python main.py --config-name=mnist_task_detection ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+```python main.py --config-name=mnist_task_detection ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ### Task-Dependent Prediction Metric
 
-```python main.py --config-name=mnist_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+```python main.py --config-name=mnist_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ## QM9
 
@@ -268,11 +268,11 @@ Note that we use the ordinary QM9 dataset from torch geometric for this experime
 
 ### Task-Dependent Detection Metric
 
-```python main.py --config-name=qm9_task_detection ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+```python main.py --config-name=qm9_task_detection ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ### Task-Dependent Prediction Metric
 
-```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=True ++save_dir=ignore```
+```python main.py --config-name=qm9_task_direct ++dataset.augment_args.do_augment=False ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ## Local QM9
 
@@ -283,6 +283,48 @@ Note that we use the ordinary QM9 dataset from torch geometric for this experime
 ### Task-Independent Canonicalization Metric: Predict g from gx
 
 ```python main.py --config-name=local_qm9_predict_g model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+## Multi-Seed Detection Trials (QM9 / Local QM9)
+
+### Augmentation settings
+
+The `augment_args` flags control data pre-processing applied *before* the detection metric's own transform:
+
+- `do_augment=False` — **Original**: raw data, no pre-processing.
+- `do_augment=True, transform=1.0` — **Random rotations**: every sample is randomly rotated before detection.
+- `do_augment=True, canonicalize=1.0` — **Canonicalized**: every sample is PCA-canonicalized before detection.
+
+Set `train=True, val=True, test=True` to apply the augmentation to all splits.
+
+### Local QM9: Original (no pre-processing)
+
+```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=False ++save_dir=ignore```
+
+### Local QM9: Random rotations
+
+```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=True ++dataset.augment_args.test=True ++save_dir=ignore```
+
+### Local QM9: Canonicalized
+
+```python main.py --config-name=local_qm9_detection model=transformer ++dataset.augment_args.do_augment=True ++dataset.augment_args.canonicalize=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=True ++dataset.augment_args.test=True ++save_dir=ignore```
+
+### QM9: Random rotations
+
+```python main.py --config-name=qm9_detection model=transformer ++dataset.augment_args.do_augment=True ++dataset.augment_args.transform=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=True ++dataset.augment_args.test=True ++save_dir=ignore```
+
+### QM9: Canonicalized
+
+```python main.py --config-name=qm9_detection model=transformer ++dataset.augment_args.do_augment=True ++dataset.augment_args.canonicalize=1.0 ++dataset.augment_args.train=True ++dataset.augment_args.val=True ++dataset.augment_args.test=True ++save_dir=ignore```
+
+### Running all trials (5 seeds × 5 settings)
+
+To run all 25 trials with early stopping and wandb logging:
+
+```bash
+bash scripts/run_qm9_detection_settings.sh
+```
+
+Results are saved to `$DATA_DIR/checkpoints/results/qm9_detection_settings/`.
 
 ## QM7b Response Properties
 
@@ -307,10 +349,10 @@ For dipole prediction with e3convnet, use `irreps_out=1x1o` (odd-parity vector, 
 ```python main.py --config-name=qm7_detection ++save_dir=ignore```
 
 ### Task-Dependent Detection Metric
-```python main.py --config-name=qm7_task_detection ++save_dir=ignore```
+```python main.py --config-name=qm7_task_detection ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ### Task-Dependent Direct Prediction
-```python main.py --config-name=qm7_task_direct ++save_dir=ignore```
+```python main.py --config-name=qm7_task_direct ++dataset.task_dependent_args.c_args.learned=False ++save_dir=ignore```
 
 ## ModelNet40
 
@@ -330,12 +372,12 @@ python main.py dataset=modelnet_detection model=transformer_for_modelnet trainin
 
 ### Direct prediction task-dependent metric
 <pre>
-DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c training=modelnet_training ++training.epochs=300
+DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c training=modelnet_training ++dataset.task_dependent_args.c_args.learned=False ++training.epochs=300
 </pre>
 
 ### Task-dependent detection metric
 <pre>
-DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c_y training=modelnet_training ++training.epochs=1200
+DATA_DIR=...  python main.py dataset=modelnet_task_detection model=mlp_for_rot_c_y training=modelnet_training ++dataset.task_dependent_args.c_args.learned=False ++training.epochs=1200
 </pre>
 
 ### Classification Task

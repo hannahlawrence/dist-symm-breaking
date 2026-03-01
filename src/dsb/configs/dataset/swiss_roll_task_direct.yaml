@@ -16,7 +16,7 @@ task_dependent_args:
   binary_detection: False #  different for direct prediction
   mismatched_pair_balance: 0.5 # only used for binary detection
   c_args: 
-    learned: True # set to backprop through c, or just use initialization
+    learned: False # set to backprop through c, or just use initialization
     init_nz: True
     name: "C2Canonicalization" # fix below
     model_args:
