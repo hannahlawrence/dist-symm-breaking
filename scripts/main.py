@@ -366,6 +366,32 @@ def get_datasets_from_inds(absolute_inds, dataset):
     test_set = torch.utils.data.Subset(dataset, absolute_inds['test'])
     return train_set, val_set, test_set
 
+def compute_class_prior_baseline(base_dataset, split_inds):
+    """Compute majority-class and class-prior baselines from raw labels (no model needed).
+
+    Returns a dict with:
+      - class_counts: {label: count} for each split
+      - majority_class_accuracy: accuracy of always predicting the most common class
+      - class_prior_accuracy: expected accuracy of a predictor that samples from the class prior
+    """
+    results = {}
+    for split, inds in split_inds.items():
+        labels = [int(base_dataset.data[i].y.item()) for i in inds]
+        counts = {}
+        for lbl in labels:
+            counts[lbl] = counts.get(lbl, 0) + 1
+        n = len(labels)
+        majority_acc = max(counts.values()) / n
+        class_prior_acc = sum((c / n) ** 2 for c in counts.values())
+        results[split] = {
+            'class_counts': counts,
+            'majority_class_accuracy': majority_acc,
+            'class_prior_accuracy': class_prior_acc,
+        }
+        print(f'[{split}] Trivial baseline — majority class: {majority_acc:.4f}, '
+              f'class prior: {class_prior_acc:.4f}')
+    return results
+
 def get_loaders(datasets, batch_size, num_workers, dataset_type):
     if 'qm9' in dataset_type or dataset_type == 'md17' or dataset_type == 'oc20' or 'qm7' in dataset_type or dataset_type == 'modelnet':
         dataloader_class = torch_geometric.loader.DataLoader
@@ -802,6 +828,9 @@ def main(cfg):
     dataset, criterion, aux_criteria, absolute_inds, label_operator = get_dataset(cfg, dataset_dir=dataset_dir)
 
     print(f'Checking splits', check_splits(absolute_inds['train'], absolute_inds['val'], absolute_inds['test']))
+
+    if cfg.dataset.name == 'modelnet' and hasattr(dataset, 'base_dataset') and hasattr(dataset.base_dataset, 'data'):
+        compute_class_prior_baseline(dataset.base_dataset, absolute_inds)
 
     train_set, val_set, test_set = get_datasets_from_inds(absolute_inds, dataset)
 

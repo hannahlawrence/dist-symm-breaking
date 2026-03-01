@@ -337,7 +337,7 @@ Data is based on the QM7b dataset, taken from [this paper](https://www.nature.co
 Uses `1x0e+1x2e` irreps output to predict the polarizability tensor in equivariant form. Override `dataset.target=quadrupole` to predict the quadrupole tensor instead.
 ```python main.py --config-name=qm7_regression_tensor ++training.use_wandb=False ++save_dir=ignore ```
 
-Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` depending on whether you're predicting a scalar or higher-order property. For the group averaged model, use `--config-name=qm7_regression_so3_ave` and set `model_args.output_is_vector: False` for scalar outputs.
+Note: For e3convnet, use the config `model/e3convnet_qm7`. Change `irreps_out` depending on whether you're predicting a scalar or higher-order property. For the group averaged model, use `--config-name=qm7_regression_so3_ave` and set `model_args.output_is_vector: False` for scalar outputs and `++model.model_args.output_is_vector=True` for vector outputs (e.g. dipole). Without `output_is_vector=True`, the SO3 averaging will rotate predictions to different frames before averaging, causing the vector predictions to cancel out.
 
 For non-equivariant models (e.g. Graphormer), set `++dataset.to_irreps=false` so labels stay in flat `[xx, yy, zz, xy, xz, yz]` format instead of irreps format. The output size remains 6 either way.
 ```python main.py --config-name=qm7_regression_tensor model=graphormer ++dataset.to_irreps=false ++training.use_wandb=False ++save_dir=ignore ```
@@ -372,7 +372,7 @@ python main.py dataset=modelnet_detection model=transformer_for_modelnet trainin
 
 ### Direct prediction task-dependent metric
 <pre>
-DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c training=modelnet_training ++dataset.task_dependent_args.c_args.learned=False ++training.epochs=300
+DATA_DIR=...  python main.py dataset=modelnet_task_direct model=mlp_for_rot_c training=modelnet_training ++dataset.task_dependent_args.c_args.learned=False ++training.epochs=300 ++dataset.task_dependent_args.c_args.learned=False
 </pre>
 
 ### Task-dependent detection metric

@@ -13,6 +13,7 @@ import time
 from torch_geometric.utils import to_dense_batch, subgraph
 import py3Dmol
 from rdkit import Chem
+from rdkit.Chem import rdMolDescriptors
 import torch_geometric
 import torch_geometric.datasets
 import matplotlib.pyplot as plt
