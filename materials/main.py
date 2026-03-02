@@ -23,7 +23,7 @@ import time
 from torch.utils.data import Subset
 from pathlib import Path
 import torch_geometric.transforms as T
-from VN_transformer import VNTransformer
+#from VN_transformer import VNTransformer
 
 import utils 
 import models
