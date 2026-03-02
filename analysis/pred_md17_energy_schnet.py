@@ -8,7 +8,8 @@ from torch.optim import Adam
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Load the MD17 dataset (ethanol as an example molecule)
-datadir = '/data/NFS/potato/ehofgard/MD17'
+import os
+datadir = os.path.join(os.environ['DATA_DIR'], 'MD17')
 dataset = MD17(root=datadir, name="revised aspirin")
 
 # Split into training, validation, and test sets

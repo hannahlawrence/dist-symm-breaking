@@ -378,7 +378,7 @@ def main(dataset="QM9"):
             "revised azobenzene"]
         for molecule in molecules:
             print(f"plotting {molecule}")
-            data_dir = '/data/NFS/potato/ehofgard/md17'
+            data_dir = os.path.join(os.environ['DATA_DIR'], 'md17')
             dataset = MD17(data_dir,name=molecule)
 
             test_indices_df = pd.read_csv('configs/dataset/md17_splits/index_test_01.csv',header=None)
@@ -409,7 +409,7 @@ def main(dataset="QM9"):
 
             plot_moment_hist(all_moments,title=f"Distribution of Principal Components {molecule}",filename=f"{molecule}_inertia_hist.pdf",scale='log')
     elif dataset=="QM9":
-        data_dir = 'data/NFS/potato/ehofgard/'
+        data_dir = os.environ['DATA_DIR']
         dataset = QM9(root=data_dir)
         num_atoms = len(dataset)
         all_masses = []

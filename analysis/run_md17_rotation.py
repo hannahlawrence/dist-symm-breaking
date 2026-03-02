@@ -70,7 +70,7 @@ def save_plot(x, y1, y2, xlabel, ylabel, labels, title, filename):
 
 def main():
     options = getArgumentParser().parse_args()
-    datadir = '/data/NFS/potato/ehofgard/MD17'
+    datadir = os.path.join(os.environ['DATA_DIR'], 'MD17')
     dataset = options.dataset
     molecule = dataset
 

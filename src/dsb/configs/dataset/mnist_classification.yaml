@@ -17,7 +17,7 @@ augment_args:
     method: 'rotate' # 'rotate_selectively'
     rotation_selection_strategy: "bloodeblah"
     probability_threshold: 0.75
-    classifier_path: "/data/NFS/potato/hanlaw/checkpoints/results/mnist_for_vis/model.pt"
+    classifier_path: "${oc.env:DATA_DIR}/checkpoints/results/mnist_for_vis/model.pt"
     model_name: "CustomMLP"
     model_params:
       input_features: 784

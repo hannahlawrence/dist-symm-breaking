@@ -149,7 +149,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--structures_fn", type=str, default="data/llm/relaxations/relaxations.csv")
-    parser.add_argument("--entries_fn", type=str, default="/private/home/ngruver/ocp-modeling-dev/llm/2023-07-13-mp-computed-structure-entries.json.gz")
+    parser.add_argument("--entries_fn", type=str, required=True, help="Path to MP ComputedStructureEntries JSON (e.g. 2023-07-13-mp-computed-structure-entries.json.gz)")
     args = parser.parse_args()
 
     #suppress tensorflow warnings

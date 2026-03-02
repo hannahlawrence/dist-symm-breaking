@@ -23,7 +23,7 @@ detection_args:
 filter_mol: None
 
 mean_file: null
-cov_file: '/data/NFS/potato/hanlaw/ridge_regression_params_N_100/params_t_0001.pkl'
+cov_file: '${oc.env:DATA_DIR}/ridge_regression_params_N_100/params_t_0001.pkl'
 
 augment_args:
   do_augment: False

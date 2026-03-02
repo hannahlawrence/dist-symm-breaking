@@ -136,7 +136,7 @@ def main():
     "revised azobenzene"]
   for molecule in molecules:
     print(f"plotting {molecule}")
-    data_dir = '/data/NFS/potato/ehofgard/MD17'
+    data_dir = os.path.join(os.environ['DATA_DIR'], 'MD17')
     dataset = MD17(data_dir,name=molecule)
 
     test_indices_df = pd.read_csv('splits/index_test_01.csv',header=None)

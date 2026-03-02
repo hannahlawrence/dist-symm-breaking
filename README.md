@@ -136,6 +136,28 @@ python scripts/test_readme_commands.py --keep-logs
 python scripts/test_readme_commands.py --cleanup
 ```
 
+## Contributing
+
+### Notebook outputs
+
+This repo uses [nbstripout](https://github.com/kynan/nbstripout) as a git filter to strip notebook outputs at commit time. Your local notebook outputs are preserved — only the staged/committed version is stripped.
+
+New contributors should set up the filter after cloning:
+
+```bash
+pip install nbstripout
+nbstripout --install
+```
+
+### Environment variables
+
+Several configs and scripts reference `DATA_DIR` and `WANDB_USER` via environment variables. Make sure these are set before running experiments or notebooks:
+
+```bash
+export DATA_DIR=/path/to/your/data
+export WANDB_USER=your_wandb_entity
+```
+
 ## Adding a New Dataset
 
 Datasets are registered via the `DATASET_REGISTRY` pattern in `src/dsb/datasets.py`. Each dataset defines a `DatasetConfig` subclass that encapsulates all dataset-specific logic.
