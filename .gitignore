@@ -35,6 +35,9 @@ materials/mnist_digits/
 # Jupyter notebooks checkpoints
 .ipynb_checkpoints/
 
+# Claude-related
+CLAUDE.md
+
 # Python cache
 __pycache__/
 *.py[cod]
