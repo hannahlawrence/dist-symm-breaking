@@ -56,7 +56,7 @@ chemistry = [
     "rdkit>=2022.9",
     "py3Dmol>=2.0",
     "pymatgen>=2023.0",
-    "openbabel-wheel",
+    "openbabel>=3.2.0",
 ]
 atomic = [
     "atomic_datasets",
